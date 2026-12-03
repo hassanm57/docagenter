@@ -1,7 +1,7 @@
 """Downloads the public datasets used to evaluate Blackout.
 
 Run from the project folder:
-    uv run --python 3.12 --no-project python -u evaluation/download_datasets.py
+    uv run python evaluation/download_datasets.py
 
 MIDV-2020: scans of made-up identity documents with labelled fields and faces.
     Licence CC BY-SA 2.5. Face images come from Generated Photos (https://generated.photos/).
