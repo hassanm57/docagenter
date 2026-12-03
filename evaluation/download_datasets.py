@@ -3,17 +3,33 @@
 Run from the project folder:
     uv run --python 3.12 --no-project python -u evaluation/download_datasets.py
 
+MIDV-2020: scans of made-up identity documents with labelled fields and faces.
+    Licence CC BY-SA 2.5. Face images come from Generated Photos (https://generated.photos/).
 Gretel finance PII: made-up financial text with labelled sensitive spans.
     Licence Apache-2.0.
 """
 
 import hashlib
 import os
+import tarfile
 import urllib.request
 
 PROJECT_FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_FOLDER = os.path.join(PROJECT_FOLDER, "data")
 BYTES_PER_MEGABYTE = 1024 * 1024
+
+MIDV_FOLDER_ADDRESS = "ftp://smartengines.com/midv-2020/dataset/"
+
+# Add "photo.tar" (phone photos) when it is needed.
+MIDV_ARCHIVES_TO_DOWNLOAD = ["scan_upright.tar"]
+
+# The checksums are written here instead of being read from the server on every run.
+# FTP is not encrypted, so a changed file must not be able to bring its own matching checksum.
+MIDV_EXPECTED_MD5 = {
+    "templates.tar": "5bf6bd22df4808d4c8df9500e01f4f0a",
+    "scan_upright.tar": "f6e0aeb6981a89aa2dfc717575fcea28",
+    "photo.tar": "e716b2044a0af872cb21c9dc2f51d752",
+}
 
 # The address names one exact version, so later changes to the dataset cannot move our scores.
 GRETEL_FOLDER_ADDRESS = (
@@ -80,6 +96,48 @@ def download_and_check_file(file_address, destination_path, checksum_type, expec
     print("Checksum is correct: " + os.path.basename(destination_path))
 
 
+def extract_images_and_annotations(archive_path, destination_folder):
+    image_count = 0
+    annotation_count = 0
+
+    with tarfile.open(archive_path) as archive:
+        for archive_member in archive:
+            if not archive_member.isfile():
+                continue
+
+            # Only pictures and labels are needed. Anything else from a public server stays packed.
+            lowercase_name = archive_member.name.lower()
+            is_image = lowercase_name.endswith(".jpg")
+            is_annotation = lowercase_name.endswith(".json")
+            if not is_image and not is_annotation:
+                continue
+
+            # The "data" filter refuses entries that try to write outside the destination folder.
+            archive.extract(archive_member, destination_folder, filter="data")
+
+            if is_image:
+                image_count = image_count + 1
+            else:
+                annotation_count = annotation_count + 1
+
+    print("Extracted " + str(image_count) + " images and " + str(annotation_count) + " annotation files")
+
+
+def download_midv_dataset():
+    midv_folder = os.path.join(DATA_FOLDER, "midv2020")
+    os.makedirs(midv_folder, exist_ok=True)
+
+    for archive_name in MIDV_ARCHIVES_TO_DOWNLOAD:
+        archive_path = os.path.join(midv_folder, archive_name)
+        download_and_check_file(
+            MIDV_FOLDER_ADDRESS + archive_name, archive_path, "md5", MIDV_EXPECTED_MD5[archive_name]
+        )
+
+        # Each archive has its own folder because they all use the same file names inside.
+        extraction_folder = os.path.join(midv_folder, archive_name.replace(".tar", ""))
+        extract_images_and_annotations(archive_path, extraction_folder)
+
+
 def download_gretel_dataset():
     gretel_folder = os.path.join(DATA_FOLDER, "gretel_finance_pii")
     os.makedirs(gretel_folder, exist_ok=True)
@@ -92,5 +150,7 @@ def download_gretel_dataset():
 
 
 if __name__ == "__main__":
+    # The small dataset goes first so a network problem shows up quickly.
     download_gretel_dataset()
+    download_midv_dataset()
     print("Done. Datasets are in " + DATA_FOLDER)
