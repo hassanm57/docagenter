@@ -4,3 +4,6 @@ data/
 __pycache__/
 .venv/
 .pytest_cache/
+
+# Holds the model server address and key.
+.env

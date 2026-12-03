@@ -8,6 +8,7 @@ dependencies = [
     "numpy>=2.0",
     "opencv-python-headless>=4.10",
     "pillow>=11.0",
+    "python-dotenv>=1.2.4",
 ]
 
 [dependency-groups]
