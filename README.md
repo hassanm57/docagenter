@@ -16,7 +16,7 @@
 ---
 
 > [!NOTE]
-> **This project is in early development.** The redaction pipeline is not built yet; so far you can only download the public datasets. Everything else below describes what is being built. The complete design is in [PLAN.md](PLAN.md).
+> **This project is in early development.** The redaction pipeline is not built yet; so far there are datasets, a document generator, a scorer and a model client. Everything else below describes what is being built. The complete design is in [PLAN.md](PLAN.md).
 
 ## Overview
 
@@ -140,13 +140,33 @@ Quality is measured on synthetic documents with exact ground truth, using templa
 
 Traces from real documents are masked so they hold no document content. See [Evaluation](PLAN.md#evaluation) for datasets and experiments.
 
-## Public datasets
+## Getting started
+
+You need [uv](https://docs.astral.sh/uv/). It installs Python 3.12 and every package.
 
 ```powershell
-uv run --python 3.12 --no-project python -u evaluation/download_datasets.py
+uv sync                                          # install dependencies
+uv run python evaluation/download_datasets.py    # public datasets, about 2 GB, checksum-verified
+uv run python evaluation/convert_midv2020.py     # ground truth for the identity document scans
+uv run python evaluation/generate_documents.py   # synthetic bank statements with exact labels
+uv run pytest                                    # tests
 ```
 
-This downloads about 2 GB into `data/`, which is not committed.
+To score a set of predicted redaction boxes:
+
+```powershell
+uv run python evaluation/score.py data/ground_truth/generated_smoke.jsonl predictions.jsonl
+```
+
+To connect the model server, copy `.env.example` to `.env`, fill in the address, then check it:
+
+```powershell
+uv run python -m blackout.model_client
+```
+
+Everything is written to `data/`, which is never committed.
+
+## Public datasets
 
 | Dataset | Used for | Licence |
 | --- | --- | --- |
@@ -155,10 +175,12 @@ This downloads about 2 GB into `data/`, which is not committed.
 
 All documents and identities in both datasets are made up. MIDV-2020 face images come from [Generated Photos](https://generated.photos/).
 
+The MIDV-2020 scans only label the face and the document corners. The converter moves the labelled fields from each clean template onto its scan, then checks the result against the scan's own face label: the average overlap is 0.92 across all 1,000 scans, and the lowest is 0.80.
+
 ## Roadmap
 
 - [x] Project plan
-- [ ] **Week 1:** Langfuse, model client, document generator and scorer
+- [ ] **Week 1:** Langfuse, model client, document generator and scorer (all done except Langfuse)
 - [ ] **Week 2:** First end-to-end redaction of a digital PDF
 - [ ] **Week 3:** MCP server, LangGraph graph, Page Analyst and Skills
 - [ ] **Week 4:** Scans, faces, signatures, codes and hidden content
