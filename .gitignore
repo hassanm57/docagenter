@@ -1,0 +1,4 @@
+# Downloaded datasets are large and have their own licences, so they are never committed.
+data/
+
+__pycache__/
