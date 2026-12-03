@@ -519,7 +519,7 @@ Evaluation comes first: the generator and scorer exist before the agents, so eve
 | [MIDV-2020](https://l3i-share.univ-lr.fr/MIDV2020/midv2020.html) | Mock identity documents with generated faces; scans and photos with field annotations | Real capture noise and faces |
 | [Gretel finance PII](https://huggingface.co/datasets/gretelai/synthetic_pii_finance_multilingual) | About 55,900 synthetic financial texts with PII spans (Apache-2.0) | Comparing text detectors on English records |
 
-MIDV-2020 is about 124 GB in total and needs an access form. Read the licence you accept there, check whether you can download only a part, and never commit its images. Neither public set tests signatures well, so that measure rests on synthetic data.
+MIDV-2020 is about 124 GB in total, but the authors' server offers it in separate parts without a form, under CC BY-SA 2.5. The templates (0.9 GB) and upright scans (1.1 GB) are enough to start. Never commit its images. Text, photo and signature boxes are labelled on the templates, so they are mapped onto the scans; this also gives about 800 labelled signatures.
 
 **Generator.** Templates for two ID card styles, bank statement, account form, salary certificate and utility bill. Each document comes with a label file: boxes, categories, values, which fields are safe, and utility questions. Variants add rotation, blur, noise and compression. Use only invented data, stamp every page SPECIMEN, and do not copy real official designs.
 
