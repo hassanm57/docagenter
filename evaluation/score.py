@@ -3,7 +3,8 @@
 Metrics, as defined in PLAN.md:
     recall           share of sensitive items at least 95% covered by redaction
     critical recall  the same, for ID, account and card numbers only
-    precision        share of redaction boxes that cover at least half of a sensitive item
+    precision        share of redaction boxes that lie mostly on sensitive data,
+                     or cover at least half of a sensitive item
     over-redaction   share of non-sensitive items more than half covered
 
 Leakage and utility need the redacted output file, so they are added with the pipeline.
@@ -34,6 +35,7 @@ CRITICAL_CATEGORIES = ["national_id", "account_number", "iban", "card_number", "
 
 ITEM_COVERED_FOR_RECALL = 0.95
 ITEM_COVERED_FOR_PRECISION = 0.5
+BOX_ON_SENSITIVE_FOR_PRECISION = 0.5
 ITEM_COVERED_FOR_OVER_REDACTION = 0.5
 
 # PDF points are coarse next to small text, so they are measured on a finer grid.
@@ -144,11 +146,22 @@ def score_document(ground_truth_record, redactions, sensitive_categories):
             if covered_share > ITEM_COVERED_FOR_OVER_REDACTION:
                 document_counts["safe_items_over_redacted"] = document_counts["safe_items_over_redacted"] + 1
 
-    # Precision is judged box by box: a box is on target if it covers most of some sensitive item.
+    sensitive_boxes = []
+    for item in sensitive_items:
+        sensitive_boxes.append({"page": item.get("page", 1), "box": item["box"]})
+    sensitive_masks = build_redaction_masks(page_sizes, sensitive_boxes, grid_cells_per_unit)
+
+    # Precision is judged box by box. A box is on target if most of its own area is sensitive,
+    # which credits word-by-word boxes over a long value, or if it covers most of some sensitive item,
+    # which credits generously padded boxes over a short value.
     for redaction in redactions:
         page_number = redaction.get("page", 1)
         if page_number not in redaction_masks:
             continue
+        if share_of_box_covered(redaction["box"], sensitive_masks[page_number], grid_cells_per_unit) >= BOX_ON_SENSITIVE_FOR_PRECISION:
+            document_counts["redaction_boxes_on_target"] = document_counts["redaction_boxes_on_target"] + 1
+            continue
+
         single_box_masks = build_redaction_masks(page_sizes, [redaction], grid_cells_per_unit)
         for item in sensitive_items:
             if item.get("page", 1) != page_number:

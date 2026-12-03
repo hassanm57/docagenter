@@ -68,6 +68,13 @@ def test_box_on_a_safe_field_lowers_precision():
     assert read_metric(report, "over_redaction") == 0.5
 
 
+def test_word_by_word_boxes_over_one_name_are_all_on_target():
+    # "Sara" and "Ahmed" redacted separately: each box covers under half of the whole name.
+    report = score_redactions([[50, 10, 70, 20], [72, 10, 100, 20]])
+
+    assert read_metric(report, "precision") == 1.0
+
+
 def test_missing_prediction_counts_as_no_redaction():
     report = score_dataset([GROUND_TRUTH_RECORD], [], SENSITIVE_CATEGORIES)
 
