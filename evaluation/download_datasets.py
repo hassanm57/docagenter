@@ -20,8 +20,9 @@ BYTES_PER_MEGABYTE = 1024 * 1024
 
 MIDV_FOLDER_ADDRESS = "ftp://smartengines.com/midv-2020/dataset/"
 
+# The text fields are labelled on the clean templates, not on the scans, so both are needed.
 # Add "photo.tar" (phone photos) when it is needed.
-MIDV_ARCHIVES_TO_DOWNLOAD = ["scan_upright.tar"]
+MIDV_ARCHIVES_TO_DOWNLOAD = ["templates.tar", "scan_upright.tar"]
 
 # The checksums are written here instead of being read from the server on every run.
 # FTP is not encrypted, so a changed file must not be able to bring its own matching checksum.
