@@ -57,6 +57,17 @@ def test_proposal_with_exact_words_is_recorded_with_their_box(tmp_path):
     assert proposal["finding"]["detector"] == "page_analyst"
 
 
+def test_full_stop_after_the_last_word_does_not_block_a_match(tmp_path):
+    write_job(tmp_path)
+
+    # The line ends "Raashid," and the proposal adds a full stop; only letters and digits count.
+    result = call_tool(tmp_path, "propose_redaction", {"page_number": 1, "line_number": 2,
+                                                       "exact_text": "Muzhir Raashid.", "category": "person_name",
+                                                       "reason": "punctuation differs"})
+
+    assert result.structured_content["accepted"] is True
+
+
 def test_text_not_on_the_line_is_rejected_with_the_line_shown(tmp_path):
     write_job(tmp_path)
 

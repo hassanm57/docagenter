@@ -21,7 +21,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
-from blackout.detectors import group_words_into_lines, normalise_value, split_line_into_segments, union_of_boxes
+from blackout.detectors import group_words_into_lines, split_line_into_segments, union_of_boxes
 
 JOB_INPUT_FILE_NAME = "page_analyst_input.json"
 
@@ -93,16 +93,26 @@ def describe_line(line, findings):
     return " | ".join(segment_texts)
 
 
+def normalise_for_matching(text):
+    # Only letters and digits count, so a full stop or comma after a word, as in
+    # "+92 91 8971256.", never stops a correct proposal from matching.
+    normalised_text = ""
+    for character in text.lower():
+        if character.isalnum():
+            normalised_text = normalised_text + character
+    return normalised_text
+
+
 def find_words_in_line(line, exact_text):
     """Returns the consecutive words of the line that spell exact_text, or an empty list."""
-    wanted_text = normalise_value(exact_text)
+    wanted_text = normalise_for_matching(exact_text)
     if wanted_text == "":
         return []
     line_words = line["words"]
     for first_word_index in range(len(line_words)):
         joined_text = ""
         for last_word_index in range(first_word_index, len(line_words)):
-            joined_text = joined_text + normalise_value(line_words[last_word_index]["text"])
+            joined_text = joined_text + normalise_for_matching(line_words[last_word_index]["text"])
             if joined_text == wanted_text:
                 return line_words[first_word_index:last_word_index + 1]
             if not wanted_text.startswith(joined_text):
