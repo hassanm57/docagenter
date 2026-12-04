@@ -1,9 +1,9 @@
 import random
 
+from blackout.detectors import is_valid_iban
 from evaluation.generate_documents import (
     calculate_iban_check_digits,
     group_in_fours,
-    is_valid_iban,
     make_account_numbers,
     make_cnic,
 )

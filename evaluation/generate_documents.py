@@ -103,18 +103,6 @@ def calculate_iban_check_digits(country_code, basic_account_number):
     return str(check_number)
 
 
-def is_valid_iban(iban):
-    compact_iban = iban.replace(" ", "")
-    rearranged = compact_iban[4:] + compact_iban[:4]
-    digits_only = ""
-    for character in rearranged:
-        if character.isdigit():
-            digits_only = digits_only + character
-        else:
-            digits_only = digits_only + str(ord(character) - ord("A") + 10)
-    return int(digits_only) % 97 == 1
-
-
 def make_account_numbers(random_generator):
     account_digits = ""
     for digit_index in range(16):
