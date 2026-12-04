@@ -16,7 +16,7 @@
 ---
 
 > [!NOTE]
-> **This project is in early development.** A first rules-only pipeline redacts digital PDFs end to end and is benchmarked below. The agents, Langfuse tracing and review app are not built yet. The complete design is in [PLAN.md](PLAN.md).
+> **This project is in early development.** Digital PDFs are redacted end to end by a LangGraph pipeline with rules and a first agent, the Page Analyst, and the results are benchmarked below. The Attacker agent, Langfuse tracing and review app are not built yet. The complete design is in [PLAN.md](PLAN.md).
 
 ## Overview
 
@@ -159,6 +159,29 @@ What this shows:
 - The plain-code leak scan only checks values that were detected, so it passed 39 of 40 leaking files. Catching what detection missed is the job of the Attacker agent in week 5.
 - Speed is 9.2 seconds per page on a CPU, mostly OCR.
 
+### Benchmark 2: rules plus the Page Analyst agent
+
+The pipeline now runs as a LangGraph graph. A Page Analyst agent (Qwen3-VL-8B, local) reads each page through an MCP server with two tools, `read_page_text` and `propose_redaction`, and proposes values the rules missed. It can only add redactions. Smoke set, 10 documents; the rules column includes the new cheque-number rule, so both columns use the same rules.
+
+| Metric | Rules only | Rules + agent | Target |
+| --- | --- | --- | --- |
+| Recall on critical data | 100% (30 of 30) | 100% (30 of 30) | ≥ 98% |
+| Recall across all categories | 60.1% (107 of 178) | **89.3%** (159 of 178, 83.9–93.1) | ≥ 93% |
+| Sensitive values still readable | 36.3% (61 of 168) | **5.4%** (9 of 168) | — |
+| Precision | 100% | 94.6% (159 of 168) | ≥ 85% |
+| Non-sensitive words wrongly redacted | 0.0% | 1.0% (10 of 984) | ≤ 5% |
+| Documents with a readable sensitive value | 100% (10 of 10) | 60% (6 of 10) | ≤ 3% |
+| Utility questions still answerable | 100% | 98.3% (59 of 60) | ≥ 90% |
+| Documents sent to human review | 0% | 90% (9 of 10) | reported beside leakage |
+| Seconds per page | 9.3 | 15.7 | — |
+
+What this shows:
+
+- Names went from 20% to 90% found (the rules only catch the labelled account holder), and medical payments from 0% to 90%.
+- Most wrong redactions are judgement calls: a pharmacy name, and the relationship manager's phone number in the footer.
+- The review rate is high because the policy sends every medical finding to a person, and the agent now finds them.
+- The first run exposed a tool bug: a trailing full stop made the tool reject a correct proposal, and the agent spent its whole turn budget resending it. The fix, plus blocking repeated rejected calls, is in the history.
+
 Traces from real documents are masked so they hold no document content. See [Evaluation](PLAN.md#evaluation) for datasets and experiments.
 
 ## Getting started
@@ -177,6 +200,7 @@ To run the pipeline over a generated set and score it (outputs and `report.json`
 
 ```powershell
 uv run python -m evaluation.run_evaluation --split smoke --run-name run1_rules_only
+uv run python -m evaluation.run_evaluation --split smoke --run-name run2_page_analyst --use-agent   # needs the model server
 ```
 
 To score predicted redaction boxes from somewhere else:
@@ -209,7 +233,7 @@ The MIDV-2020 scans only label the face and the document corners. The converter 
 - [x] Project plan
 - [ ] **Week 1:** Langfuse, model client, document generator and scorer (all done except Langfuse)
 - [x] **Week 2:** First end-to-end redaction of a digital PDF (rules only, benchmarked)
-- [ ] **Week 3:** MCP server, LangGraph graph, Page Analyst and Skills
+- [ ] **Week 3:** MCP server, LangGraph graph, Page Analyst and Skills (all done except Skills)
 - [ ] **Week 4:** Scans, faces, signatures, codes and hidden content
 - [ ] **Week 5:** Attacker agent, remediation loop and planted-fault tests
 - [ ] **Week 6:** Human review web app
