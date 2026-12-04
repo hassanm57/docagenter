@@ -1,0 +1,36 @@
+# An external auditor checks the money, not the people: identities go, amounts stay.
+name: external_auditor
+version: 1
+region_packs: [pk]
+
+# Anything not listed below is redacted. The safe choice is the default.
+default_action: redact
+
+# A finding below this confidence is still redacted, but the job waits for a person.
+review_when_confidence_below: 0.6
+# These are redacted and always shown to a person, because context decides them.
+always_review_categories: [medical_remark]
+
+actions:
+  person_name: redact
+  national_id: redact
+  address: redact
+  phone_number: redact
+  email_address: redact
+  date_of_birth: redact
+  account_number: redact
+  account_number_partial: redact
+  iban: redact
+  card_number: redact
+  employer_name: redact
+  medical_remark: redact
+  cheque_number: redact
+  qr_code: redact
+  face: redact
+  signature: redact
+  balance: keep
+  transaction_amount: keep
+  transaction_date: keep
+  merchant_name: keep
+  bank_name: keep
+  branch_name: keep
