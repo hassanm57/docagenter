@@ -1,0 +1,53 @@
+# Pakistani formats for the rule detectors. The code reads this file; the model never does.
+region: pk
+
+# Each pattern is a regular expression run over one line segment of text.
+# A validator, when named, must also pass, which removes most false matches.
+patterns:
+  - name: cnic
+    category: national_id
+    regex: '\b\d{5}-\d{7}-\d\b'
+
+  - name: cnic_without_dashes
+    category: national_id
+    regex: '\b\d{13}\b'
+
+  - name: pakistani_iban
+    category: iban
+    regex: '\bPK\d{2} ?[A-Z]{4}(?: ?\d{4}){4}\b'
+    validator: iban_checksum
+
+  - name: mobile_number
+    category: phone_number
+    regex: '(?:\+92|\b0092|\b0)[ -]?3\d{2}[ -]?\d{7}\b'
+
+  - name: grouped_account_number
+    category: account_number
+    regex: '\b\d{4}(?: \d{4}){3}\b'
+
+# A field label marks the value printed beside it. Labels are matched without case or a
+# trailing colon. continues_on_next_lines lets a value such as an address wrap.
+field_labels:
+  - label: account holder
+    category: person_name
+  - label: name
+    category: person_name
+  - label: father's name
+    category: person_name
+  - label: cnic
+    category: national_id
+  - label: address
+    category: address
+    continues_on_next_lines: 1
+  - label: mobile
+    category: phone_number
+  - label: phone
+    category: phone_number
+  - label: email
+    category: email_address
+  - label: account number
+    category: account_number
+  - label: iban
+    category: iban
+  - label: date of birth
+    category: date_of_birth
