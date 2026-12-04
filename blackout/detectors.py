@@ -363,8 +363,14 @@ def merge_findings(findings):
         highest_confidence = 0
         longest_text = ""
         for finding in group["findings"]:
-            if finding["detector"] not in detector_names:
-                detector_names.append(finding["detector"])
+            # A finding that was merged before already carries a list of detectors.
+            if "detectors" in finding:
+                names_in_finding = finding["detectors"]
+            else:
+                names_in_finding = [finding["detector"]]
+            for detector_name in names_in_finding:
+                if detector_name not in detector_names:
+                    detector_names.append(detector_name)
             if finding["reason"] not in reasons:
                 reasons.append(finding["reason"])
             highest_confidence = max(highest_confidence, finding["confidence"])
