@@ -135,8 +135,11 @@ def check_boxes_are_solid(output_path, redactions):
     return leaks
 
 
-def scan_for_leaks(output_path, findings, redactions):
-    """Returns a list of leaks. An empty list means this scan found nothing, not that nothing is there."""
+def scan_for_leaks(output_path, findings, redactions, text_views=None):
+    """Returns a list of leaks. An empty list means this scan found nothing, not that nothing is there.
+
+    text_views can be passed in when the caller already read the output, because OCR is slow.
+    """
     redacted_findings = []
     for finding in findings:
         if finding["action"] == "redact":
@@ -162,7 +165,8 @@ def scan_for_leaks(output_path, findings, redactions):
             leaks.append({"page": finding["page"], "category": finding["category"], "method": "metadata",
                           "detail": "value found in the metadata"})
 
-    text_views = read_all_text_views(output_path)
+    if text_views is None:
+        text_views = read_all_text_views(output_path)
     for page_index in range(len(text_views)):
         for method_name in text_views[page_index]:
             page_text = text_views[page_index][method_name]
