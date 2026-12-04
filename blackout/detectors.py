@@ -23,6 +23,17 @@ UNIVERSAL_PATTERNS = [
      "regex": r"\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b", "validator": "luhn_checksum"},
 ]
 
+CONFIDENCE_REPEATED_VALUE = 0.85
+
+# Two findings are the same thing when this share of the smaller box lies inside the larger one.
+SAME_FINDING_OVERLAP = 0.6
+
+# Values worth searching for elsewhere in the document once found.
+CATEGORIES_TO_SEARCH_AGAIN = ["national_id", "iban", "account_number", "card_number", "phone_number",
+                              "email_address", "person_name"]
+# For these, the last four digits alone are also searched, as in "Account ending 7353".
+CATEGORIES_WITH_LAST_DIGITS = ["iban", "account_number", "card_number"]
+
 CONFIDENCE_WITH_VALIDATOR = 0.99
 CONFIDENCE_PATTERN_ONLY = 0.9
 CONFIDENCE_FIELD_LABEL = 0.8
@@ -291,6 +302,160 @@ def run_field_label_rules(segments, field_labels):
                     lines_added = lines_added + 1
                     line_to_find = line_to_find + 1
     return findings
+
+
+def share_of_smaller_box_inside(first_box, second_box):
+    overlap_width = min(first_box[2], second_box[2]) - max(first_box[0], second_box[0])
+    overlap_height = min(first_box[3], second_box[3]) - max(first_box[1], second_box[1])
+    if overlap_width <= 0 or overlap_height <= 0:
+        return 0.0
+    first_area = (first_box[2] - first_box[0]) * (first_box[3] - first_box[1])
+    second_area = (second_box[2] - second_box[0]) * (second_box[3] - second_box[1])
+    smaller_area = min(first_area, second_area)
+    if smaller_area <= 0:
+        return 0.0
+    return (overlap_width * overlap_height) / smaller_area
+
+
+def choose_group_category(group_findings):
+    # The category most detectors agree on wins. A tie goes to the more confident detector.
+    votes = {}
+    best_confidence = {}
+    for finding in group_findings:
+        category = finding["category"]
+        votes[category] = votes.get(category, 0) + 1
+        best_confidence[category] = max(best_confidence.get(category, 0), finding["confidence"])
+
+    chosen_category = None
+    for category in votes:
+        if chosen_category is None:
+            chosen_category = category
+            continue
+        if votes[category] > votes[chosen_category]:
+            chosen_category = category
+        elif votes[category] == votes[chosen_category] and best_confidence[category] > best_confidence[chosen_category]:
+            chosen_category = category
+    return chosen_category
+
+
+def merge_findings(findings):
+    """Combines findings that cover the same spot, keeping every detector's name."""
+    groups = []
+    for finding in findings:
+        matching_group = None
+        for group in groups:
+            if group["page"] != finding["page"]:
+                continue
+            if share_of_smaller_box_inside(group["box"], finding["box"]) >= SAME_FINDING_OVERLAP:
+                matching_group = group
+                break
+
+        if matching_group is None:
+            groups.append({"page": finding["page"], "box": list(finding["box"]), "findings": [finding]})
+        else:
+            matching_group["box"] = union_of_boxes([matching_group["box"], finding["box"]])
+            matching_group["findings"].append(finding)
+
+    merged_findings = []
+    for group in groups:
+        detector_names = []
+        reasons = []
+        highest_confidence = 0
+        longest_text = ""
+        for finding in group["findings"]:
+            if finding["detector"] not in detector_names:
+                detector_names.append(finding["detector"])
+            if finding["reason"] not in reasons:
+                reasons.append(finding["reason"])
+            highest_confidence = max(highest_confidence, finding["confidence"])
+            # The longest text is the most complete reading of the value, such as the whole IBAN.
+            if len(finding["text"]) > len(longest_text):
+                longest_text = finding["text"]
+
+        merged_findings.append({
+            "page": group["page"],
+            "box": group["box"],
+            "category": choose_group_category(group["findings"]),
+            "text": longest_text,
+            "detectors": detector_names,
+            "confidence": highest_confidence,
+            "reason": "; ".join(reasons),
+        })
+    return merged_findings
+
+
+def normalise_value(text):
+    # Spaces, dashes and case are ignored, so "PK03 SPCB" also matches "pk03-spcb".
+    normalised_text = ""
+    for character in text.lower():
+        if character.isalnum() or character == "@" or character == ".":
+            normalised_text = normalised_text + character
+    return normalised_text
+
+
+def find_value_in_segments(segments, wanted_value, category, original_page):
+    """Finds every run of consecutive words in a segment whose normalised text equals the value."""
+    repeated_findings = []
+    for segment in segments:
+        word_count = len(segment["words"])
+        for first_word_index in range(word_count):
+            joined_text = ""
+            for last_word_index in range(first_word_index, word_count):
+                joined_text = joined_text + normalise_value(segment["words"][last_word_index]["text"])
+                if len(joined_text) > len(wanted_value):
+                    break
+                if joined_text == wanted_value:
+                    matched_words = segment["words"][first_word_index:last_word_index + 1]
+                    reason = "same value as a " + category + " found on page " + str(original_page)
+                    repeated_findings.append(make_finding(matched_words, category, "repeat:" + category,
+                                                          CONFIDENCE_REPEATED_VALUE, reason))
+                    break
+    return repeated_findings
+
+
+def find_repeated_values(pages, merged_findings):
+    all_words = []
+    for page in pages:
+        for word in page["words"]:
+            all_words.append(word)
+    segments = build_segments(all_words)
+
+    repeated_findings = []
+    for finding in merged_findings:
+        if finding["category"] not in CATEGORIES_TO_SEARCH_AGAIN:
+            continue
+        wanted_value = normalise_value(finding["text"])
+        # Very short values would match ordinary words and numbers all over the page.
+        if len(wanted_value) < 4:
+            continue
+        for repeated_finding in find_value_in_segments(segments, wanted_value, finding["category"], finding["page"]):
+            repeated_findings.append(repeated_finding)
+
+        if finding["category"] in CATEGORIES_WITH_LAST_DIGITS:
+            last_four_digits = ""
+            for character in wanted_value:
+                if character.isdigit():
+                    last_four_digits = last_four_digits + character
+            last_four_digits = last_four_digits[-4:]
+            if len(last_four_digits) == 4:
+                for repeated_finding in find_value_in_segments(segments, last_four_digits, "account_number_partial",
+                                                               finding["page"]):
+                    repeated_findings.append(repeated_finding)
+    return repeated_findings
+
+
+def detect_and_merge(pages, region_rules):
+    """Runs the rule detectors, merges their findings, then adds repeats of each value found."""
+    first_findings = run_rule_detectors(pages, region_rules)
+    merged_findings = merge_findings(first_findings)
+
+    all_findings = []
+    for finding in first_findings:
+        all_findings.append(finding)
+    for finding in find_repeated_values(pages, merged_findings):
+        all_findings.append(finding)
+    # Merging again folds each repeat into the finding it duplicates, leaving only new places.
+    return merge_findings(all_findings)
 
 
 def run_rule_detectors(pages, region_rules):
