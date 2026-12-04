@@ -52,7 +52,8 @@ Keep, because the auditor needs them or they reveal nothing about a person:
 How to work:
 1. Call read_page_text for the page.
 2. Call propose_redaction once for each value, copying exact_text word for word from its line. \
-You may call it several times in one reply. Propose only the private words, not the words around them.
+You may call it several times in one reply. Propose only the private words, not the words around them: \
+in "Transfer to my uncle Bilal Shah" propose only "Bilal Shah".
 3. If a proposal is rejected, read the message and try again.
 4. When you are done, reply with one short sentence and no tool calls."""
 
@@ -107,13 +108,18 @@ async def analyse_page(mcp_client, openai_tools, page_number):
     ]
     accepted_findings = []
     steps = []
+    # Small models sometimes resend a call that just failed, word for word, until the budget
+    # runs out. Remembering rejected calls lets the loop stop that and tell the model to move on.
+    rejected_call_texts = []
 
     for turn_number in range(1, MAX_MODEL_TURNS_PER_PAGE + 1):
         answer = send_chat_request(messages, tools=openai_tools, max_tokens=MAX_TOKENS_PER_TURN)
         assistant_message = answer["message"]
         tool_calls = assistant_message.get("tool_calls") or []
-        steps.append({"turn": turn_number, "tool_calls": len(tool_calls), "seconds": answer["seconds_taken"],
-                      "answer_source": answer["answer_source"]})
+        # The log keeps tool names and outcomes, not document text, so it is safe to print or trace.
+        step = {"turn": turn_number, "tool_calls": [], "seconds": answer["seconds_taken"],
+                "answer_source": answer["answer_source"]}
+        steps.append(step)
 
         # Only the reply and its tool calls go back into the conversation. The model's
         # private reasoning, if the server returns any, is left out to keep the context short.
@@ -127,10 +133,24 @@ async def analyse_page(mcp_client, openai_tools, page_number):
                     "summary": reply_to_keep["content"]}
 
         for tool_call in tool_calls:
+            call_text = tool_call["function"]["name"] + " " + tool_call["function"]["arguments"]
+            if call_text in rejected_call_texts:
+                step["tool_calls"].append(tool_call["function"]["name"] + ":repeat_blocked")
+                messages.append({"role": "tool", "tool_call_id": tool_call["id"],
+                                 "content": "You already sent this exact call and it was rejected. Do not repeat it. "
+                                            "Change it, or move on to the next value."})
+                continue
+
             result_text, structured_result = await run_one_tool_call(mcp_client, tool_call, offered_tool_names)
-            if tool_call["function"]["name"] == "propose_redaction" and structured_result is not None:
-                if structured_result.get("accepted") is True:
+            outcome = "done"
+            if tool_call["function"]["name"] == "propose_redaction":
+                outcome = "rejected"
+                if structured_result is not None and structured_result.get("accepted") is True:
                     accepted_findings.append(structured_result["finding"])
+                    outcome = "accepted"
+                else:
+                    rejected_call_texts.append(call_text)
+            step["tool_calls"].append(tool_call["function"]["name"] + ":" + outcome)
             # Each result is tied to the call it answers by its id.
             messages.append({"role": "tool", "tool_call_id": tool_call["id"], "content": result_text})
 

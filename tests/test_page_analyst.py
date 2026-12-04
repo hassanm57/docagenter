@@ -86,6 +86,22 @@ def test_unknown_tool_is_answered_instead_of_crashing(tmp_path, monkeypatch):
     assert "There is no tool named 'delete_redaction'" in scripted_model.received_messages[1][-1]["content"]
 
 
+def test_a_rejected_call_sent_again_is_blocked_and_the_model_told_to_move_on(tmp_path, monkeypatch):
+    wrong_proposal = {"page_number": 1, "line_number": 1, "exact_text": "Muzhir Raashid",
+                      "category": "person_name", "reason": "wrong line"}
+    scripted_model = ScriptedModel([
+        make_answer("", [make_tool_call("call_1", "propose_redaction", wrong_proposal)]),
+        make_answer("", [make_tool_call("call_2", "propose_redaction", wrong_proposal)]),
+        make_answer("Done.", []),
+    ])
+
+    page_result = run_agent_on_test_page(tmp_path, monkeypatch, scripted_model)
+
+    assert page_result["steps"][0]["tool_calls"] == ["propose_redaction:rejected"]
+    assert page_result["steps"][1]["tool_calls"] == ["propose_redaction:repeat_blocked"]
+    assert "Do not repeat it" in scripted_model.received_messages[2][-1]["content"]
+
+
 def test_agent_stops_at_the_turn_budget(tmp_path, monkeypatch):
     # A model that never stops asking for the page.
     endless_answers = []
