@@ -410,8 +410,14 @@ def draw_bank_statement(pdf_path, customer, transactions, opening_balance, relat
         {"question": "What are the total debits?", "answer": "PKR " + format_amount(total_debits)},
         {"question": "Which period does the statement cover?", "answer": "01 Oct 2026 to 31 Oct 2026"},
         {"question": "What type of account is it?", "answer": "Current account"},
-        {"question": "How many transactions are listed?", "answer": str(len(transactions))},
     ]
+    # Every answer is printed text, so a question counts as answerable when its answer is still
+    # readable in the redacted output. A count such as "12" would match dates, so none is asked.
+    for transaction in transactions:
+        if transaction["parts"][-1][1] == "merchant_name":
+            utility_questions.append({"question": "Which shop or company was paid on " + transaction["date"] + "?",
+                                      "answer": transaction["parts"][-1][0]})
+            break
     return page["items"], utility_questions
 
 
