@@ -16,7 +16,7 @@
 ---
 
 > [!NOTE]
-> **This project is in early development.** The redaction pipeline is not built yet; so far there are datasets, a document generator, a scorer and a model client. Everything else below describes what is being built. The complete design is in [PLAN.md](PLAN.md).
+> **This project is in early development.** A first rules-only pipeline redacts digital PDFs end to end and is benchmarked below. The agents, Langfuse tracing and review app are not built yet. The complete design is in [PLAN.md](PLAN.md).
 
 ## Overview
 
@@ -126,7 +126,7 @@ Each agent reaches documents through an **MCP server** that exposes only the too
 Quality is measured on synthetic documents with exact ground truth, using templates held out from development.
 
 > [!IMPORTANT]
-> These are **targets**, not results. Measured numbers will replace them.
+> These are **targets**. Measured results so far are in [Benchmark 1](#benchmark-1-rules-only) below.
 
 | Metric | Target |
 | --- | --- |
@@ -137,6 +137,27 @@ Quality is measured on synthetic documents with exact ground truth, using templa
 | Non-sensitive words wrongly redacted | ≤ 5% |
 | Utility questions still answerable from the output | ≥ 90% |
 | Deliberately planted leaks caught by the verifier | ≥ 95% |
+
+### Benchmark 1: rules only
+
+The first pipeline uses only rules: regular expressions, checksums, field labels and a search for values that repeat. It has no name model and no agents yet. Results are on the generated Pakistani bank statements, with 95% Wilson intervals.
+
+| Metric | Development (40 documents) | Smoke (10 documents) | Target |
+| --- | --- | --- | --- |
+| Recall on critical data | **100%** (120 of 120, 96.9–100) | 100% (30 of 30) | ≥ 98% |
+| Recall across all categories | 48.6% (360 of 740, 45.1–52.2) | 50.6% (90 of 178) | ≥ 93% |
+| Precision | **100%** (360 of 360, 98.9–100) | 100% (90 of 90) | ≥ 85% |
+| Non-sensitive words wrongly redacted | **0.0%** (0 of 3,792) | 0.0% (0 of 984) | ≤ 5% |
+| Documents with a readable sensitive value | 100% (40 of 40) | 100% (10 of 10) | ≤ 3% |
+| Utility questions still answerable | **100%** (240 of 240) | 100% (60 of 60) | ≥ 90% |
+| Documents sent to human review | 2.5% (1 of 40) | 0% (0 of 10) | reported beside leakage |
+
+What this shows:
+
+- Rules are exact. Every ID, IBAN, account number, phone, email and address was found, and nothing harmless was covered.
+- Rules cannot read context. Names inside transactions (only 17.6% of names were found), employers, clinic payments and cheque numbers all stayed readable, so every document still leaks. QR codes are not detected yet.
+- The plain-code leak scan only checks values that were detected, so it passed 39 of 40 leaking files. Catching what detection missed is the job of the Attacker agent in week 5.
+- Speed is 9.2 seconds per page on a CPU, mostly OCR.
 
 Traces from real documents are masked so they hold no document content. See [Evaluation](PLAN.md#evaluation) for datasets and experiments.
 
@@ -152,7 +173,13 @@ uv run python evaluation/generate_documents.py   # synthetic bank statements wit
 uv run pytest                                    # tests
 ```
 
-To score a set of predicted redaction boxes:
+To run the pipeline over a generated set and score it (outputs and `report.json` go to `data/runs/<run-name>/`):
+
+```powershell
+uv run python -m evaluation.run_evaluation --split smoke --run-name run1_rules_only
+```
+
+To score predicted redaction boxes from somewhere else:
 
 ```powershell
 uv run python evaluation/score.py data/ground_truth/generated_smoke.jsonl predictions.jsonl
@@ -181,7 +208,7 @@ The MIDV-2020 scans only label the face and the document corners. The converter 
 
 - [x] Project plan
 - [ ] **Week 1:** Langfuse, model client, document generator and scorer (all done except Langfuse)
-- [ ] **Week 2:** First end-to-end redaction of a digital PDF
+- [x] **Week 2:** First end-to-end redaction of a digital PDF (rules only, benchmarked)
 - [ ] **Week 3:** MCP server, LangGraph graph, Page Analyst and Skills
 - [ ] **Week 4:** Scans, faces, signatures, codes and hidden content
 - [ ] **Week 5:** Attacker agent, remediation loop and planted-fault tests
