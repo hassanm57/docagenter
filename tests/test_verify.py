@@ -31,6 +31,19 @@ def test_most_of_the_digits_count_as_a_partial_leak():
     assert find_value_in_text("21667-9178491-3", "CNIC 2166791784 ...") == "partial"
 
 
+def test_short_value_does_not_match_across_neighbouring_amounts():
+    # Squashed together, these amounts read "132000302050", which contains "3020".
+    assert find_value_in_text("3020", "City Power Co 1,320.00 30,205.00") is None
+
+
+def test_short_value_on_its_own_is_a_leak():
+    assert find_value_in_text("3020", "Account ending 3020 | Page 1") == "full"
+
+
+def test_long_value_glued_to_a_label_is_still_found():
+    assert find_value_in_text("21667-9178491-3", "CNIC21667-9178491-3") == "full"
+
+
 def test_unrelated_text_is_not_a_leak():
     assert find_value_in_text("21667-9178491-3", "Closing balance PKR 84,500.00") is None
 

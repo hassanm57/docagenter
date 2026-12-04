@@ -23,6 +23,8 @@ DIGITS_NEEDED_FOR_PARTIAL_CHECK = 8
 PARTIAL_DIGIT_SHARE = 0.7
 # Only values this long are searched for, because short ones match ordinary text by chance.
 MINIMUM_VALUE_LENGTH = 4
+# Values shorter than this must sit on word edges to count, because short ones occur by chance.
+SHORT_VALUE_LENGTH = 8
 
 
 def normalise_text(text):
@@ -42,12 +44,42 @@ def keep_digits_only(text):
     return digits
 
 
+def build_normalised_text_with_word_edges(text):
+    """Joins the normalised words and records where each word starts and ends in the result."""
+    normalised_text = ""
+    word_starts = set()
+    word_ends = set()
+    for raw_word in text.split():
+        normalised_word = normalise_text(raw_word)
+        if normalised_word == "":
+            continue
+        word_starts.add(len(normalised_text))
+        normalised_text = normalised_text + normalised_word
+        word_ends.add(len(normalised_text))
+    return normalised_text, word_starts, word_ends
+
+
 def find_value_in_text(value, text):
     """Returns 'full', 'partial' or None for how much of the value appears in the text."""
     normalised_value = normalise_text(value)
-    normalised_text = normalise_text(text)
     if len(normalised_value) < MINIMUM_VALUE_LENGTH:
         return None
+    normalised_text, word_starts, word_ends = build_normalised_text_with_word_edges(text)
+
+    if len(normalised_value) < SHORT_VALUE_LENGTH:
+        # Squashing the text together joins neighbouring numbers, so "1,320.00 30,205.00"
+        # would contain "3020". A short value must therefore start and end on word edges.
+        search_start = 0
+        while True:
+            position = normalised_text.find(normalised_value, search_start)
+            if position == -1:
+                break
+            if position in word_starts and position + len(normalised_value) in word_ends:
+                return "full"
+            search_start = position + 1
+        return None
+
+    # Long values may be glued to a label by OCR, as in "CNIC21667-...", so edges are not required.
     if normalised_value in normalised_text:
         return "full"
 
