@@ -105,6 +105,9 @@ def run_evaluation(split_name, run_name, policy_name, use_agent):
         for page_result in job_result.get("agent_pages", []):
             agent_turn_count = agent_turn_count + len(page_result["steps"])
             if not page_result["finished"]:
+                print("    agent ran out of turns on page " + str(page_result["page"]) + ": "
+                      + json.dumps(page_result["steps"]))
+            if not page_result["finished"]:
                 unfinished_agent_page_count = unfinished_agent_page_count + 1
         page_count = page_count + len(ground_truth_record["pages"])
 
