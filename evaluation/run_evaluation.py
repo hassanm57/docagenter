@@ -17,6 +17,7 @@ import json
 import os
 import time
 
+from blackout.agent_graph import run_agent_pipeline
 from blackout.pipeline import sanitize_document
 from blackout.verify import MINIMUM_VALUE_LENGTH, find_value_in_text, normalise_text
 from evaluation.score import (
@@ -68,7 +69,7 @@ def check_utility(ground_truth_record, output_text):
     return answered_count, len(ground_truth_record.get("utility_questions", []))
 
 
-def run_evaluation(split_name, run_name, policy_name):
+def run_evaluation(split_name, run_name, policy_name, use_agent):
     ground_truth_path = os.path.join(DATA_FOLDER, "ground_truth", "generated_" + split_name + ".jsonl")
     ground_truth_records = read_json_lines(ground_truth_path)
     run_folder = os.path.join(RUNS_FOLDER, run_name)
@@ -86,6 +87,8 @@ def run_evaluation(split_name, run_name, policy_name):
     leak_scan_flag_count = 0
     total_seconds = 0.0
     page_count = 0
+    agent_turn_count = 0
+    unfinished_agent_page_count = 0
 
     for document_index in range(len(ground_truth_records)):
         ground_truth_record = ground_truth_records[document_index]
@@ -93,8 +96,16 @@ def run_evaluation(split_name, run_name, policy_name):
         output_path = os.path.join(run_folder, os.path.basename(input_path))
 
         start_time = time.time()
-        job_result = sanitize_document(input_path, output_path, policy_name)
+        # Both versions are scored by the same code below, so their numbers compare fairly.
+        if use_agent:
+            job_result = run_agent_pipeline(input_path, output_path, policy_name)
+        else:
+            job_result = sanitize_document(input_path, output_path, policy_name)
         total_seconds = total_seconds + (time.time() - start_time)
+        for page_result in job_result.get("agent_pages", []):
+            agent_turn_count = agent_turn_count + len(page_result["steps"])
+            if not page_result["finished"]:
+                unfinished_agent_page_count = unfinished_agent_page_count + 1
         page_count = page_count + len(ground_truth_record["pages"])
 
         status_counts[job_result["status"]] = status_counts[job_result["status"]] + 1
@@ -141,6 +152,10 @@ def run_evaluation(split_name, run_name, policy_name):
     report["leak_scan_flags"] = leak_scan_flag_count
     report["readable_values_by_category"] = leaks_by_category
     report["seconds_per_page"] = round(total_seconds / page_count, 2)
+    report["use_agent"] = use_agent
+    report["agent_turns"] = agent_turn_count
+    # Pages where the agent ran out of turns; its findings so far still count.
+    report["unfinished_agent_pages"] = unfinished_agent_page_count
 
     with open(os.path.join(run_folder, "report.json"), "w", encoding="utf-8") as report_file:
         json.dump(report, report_file, indent=2)
@@ -152,9 +167,10 @@ if __name__ == "__main__":
     argument_parser.add_argument("--split", default="smoke", help="smoke or development")
     argument_parser.add_argument("--run-name", required=True, help="folder name under data/runs")
     argument_parser.add_argument("--policy", default="external_auditor")
+    argument_parser.add_argument("--use-agent", action="store_true", help="run the LangGraph graph with the Page Analyst")
     arguments = argument_parser.parse_args()
 
-    finished_report = run_evaluation(arguments.split, arguments.run_name, arguments.policy)
+    finished_report = run_evaluation(arguments.split, arguments.run_name, arguments.policy, arguments.use_agent)
     print("")
     print_report(finished_report)
     print("")
@@ -163,3 +179,6 @@ if __name__ == "__main__":
     print("Untested items (QR codes, faces, very short values): " + str(finished_report["untested_items"]))
     print("Readable true values by category: " + json.dumps(finished_report["readable_values_by_category"]))
     print("Seconds per page: " + str(finished_report["seconds_per_page"]))
+    if finished_report["use_agent"]:
+        print("Agent turns: " + str(finished_report["agent_turns"]) + ", pages where the agent ran out of turns: "
+              + str(finished_report["unfinished_agent_pages"]))
