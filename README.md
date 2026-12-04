@@ -175,6 +175,8 @@ The pipeline now runs as a LangGraph graph. A Page Analyst agent (Qwen3-VL-8B, l
 | Documents sent to human review | 0% | 90% (9 of 10) | reported beside leakage |
 | Seconds per page | 9.3 | 15.7 | — |
 
+On the 40-document development set, rules plus agent reached 85.4% recall (632 of 740, 82.7–87.8), 94.5% precision, 1.0% wrongly redacted words, 9.3% of sensitive values still readable, and 70% of documents with at least one readable value (28 of 40). Names were found 78.4% of the time and employers 70%. The agent never ran out of turns.
+
 What this shows:
 
 - Names went from 20% to 90% found (the rules only catch the labelled account holder), and medical payments from 0% to 90%.
