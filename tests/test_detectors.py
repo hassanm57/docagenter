@@ -1,8 +1,10 @@
 from blackout.detectors import (
     build_segments,
+    detect_and_merge,
     is_valid_iban,
     is_valid_luhn,
     load_region_rules,
+    merge_findings,
     run_rule_detectors,
 )
 
@@ -101,6 +103,42 @@ def test_address_label_continues_onto_the_next_line():
         if finding["category"] == "address":
             addresses.append(finding["text"])
     assert addresses == ["House 392, Street 54", "Model Town, Lahore"]
+
+
+def test_overlapping_findings_merge_and_the_majority_category_wins():
+    findings = [
+        {"page": 1, "box": [10, 10, 100, 20], "category": "account_number", "text": "1651 7286 2335 7353",
+         "detector": "rule:grouped_account_number", "confidence": 0.9, "reason": "format"},
+        {"page": 1, "box": [10, 10, 100, 20], "category": "account_number", "text": "1651 7286 2335 7353",
+         "detector": "label:account number", "confidence": 0.8, "reason": "label"},
+        {"page": 1, "box": [10, 10, 100, 20], "category": "card_number", "text": "1651 7286 2335 7353",
+         "detector": "rule:payment_card", "confidence": 0.99, "reason": "checksum"},
+        {"page": 1, "box": [10, 50, 60, 60], "category": "phone_number", "text": "+92 329 7974760",
+         "detector": "rule:mobile_number", "confidence": 0.9, "reason": "format"},
+    ]
+
+    merged_findings = merge_findings(findings)
+
+    assert len(merged_findings) == 2
+    assert merged_findings[0]["category"] == "account_number"
+    assert len(merged_findings[0]["detectors"]) == 3
+
+
+def test_repeated_account_digits_in_a_footer_are_found():
+    words = make_line_of_words(["Account", "number"], top=100, first_left=40) + \
+        make_line_of_words(["1651", "7286", "2335", "7353"], top=100, first_left=150) + \
+        make_line_of_words(["Account", "ending", "7353", "|", "Page", "1"], top=800, first_left=40)
+    pages = [{"page_number": 1, "words": words}]
+
+    findings = detect_and_merge(pages, load_region_rules("pk"))
+
+    footer_findings = []
+    for finding in findings:
+        if finding["box"][1] == 800:
+            footer_findings.append(finding)
+    assert len(footer_findings) == 1
+    assert footer_findings[0]["category"] == "account_number_partial"
+    assert footer_findings[0]["text"] == "7353"
 
 
 def test_wide_gap_splits_a_line_into_columns():
