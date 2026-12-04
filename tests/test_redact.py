@@ -76,8 +76,15 @@ def test_redaction_box_is_solid_black_in_the_output(tmp_path):
 
 
 def test_padding_grows_with_text_height():
+    # Padding is 15% of the height: 1.5 points for 10-point text, 6 points for 40-point text.
     small_box = pad_box([0, 0, 50, 10])
     large_box = pad_box([0, 0, 50, 40])
 
-    assert small_box[1] - 0 >= -1.5
-    assert large_box[1] < small_box[1]
+    assert small_box == [-1.5, -1.5, 51.5, 11.5]
+    assert large_box == [-6.0, -6.0, 56.0, 46.0]
+
+
+def test_tiny_text_still_gets_one_point_of_padding():
+    tiny_box = pad_box([0, 0, 20, 4])
+
+    assert tiny_box == [-1.0, -1.0, 21.0, 5.0]
