@@ -51,3 +51,5 @@ field_labels:
     category: iban
   - label: date of birth
     category: date_of_birth
+  - label: cheque no.
+    category: cheque_number

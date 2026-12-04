@@ -91,6 +91,19 @@ def test_label_finds_value_in_the_next_column():
     assert names == ["Omeir Fidvi"]
 
 
+def test_cheque_number_after_its_label_is_found_without_the_amount_column():
+    description_words = make_line_of_words(["Cheque", "no.", "303770"], top=100, first_left=40)
+    amount_words = make_line_of_words(["20,000.00"], top=100, first_left=300)
+
+    findings = run_detectors_on_words(description_words + amount_words)
+
+    cheque_texts = []
+    for finding in findings:
+        if finding["category"] == "cheque_number":
+            cheque_texts.append(finding["text"])
+    assert cheque_texts == ["303770"]
+
+
 def test_address_label_continues_onto_the_next_line():
     first_line = make_line_of_words(["Address"], top=100, first_left=40) + \
         make_line_of_words(["House", "392,", "Street", "54"], top=100, first_left=125)
