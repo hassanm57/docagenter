@@ -3,9 +3,9 @@ import json
 
 from mcp import Client
 
-import blackout.page_analyst as page_analyst
+import blackout.agents as agents
 from blackout.agent_graph import combine_findings_node
-from blackout.mcp_server import build_server
+from blackout.mcp_server import build_page_analyst_server
 from tests.test_mcp_server import write_job
 
 
@@ -35,13 +35,14 @@ class ScriptedModel:
 
 def run_agent_on_test_page(tmp_path, monkeypatch, scripted_model):
     write_job(tmp_path)
-    monkeypatch.setattr(page_analyst, "send_chat_request", scripted_model.send_chat_request)
+    monkeypatch.setattr(agents, "send_chat_request", scripted_model.send_chat_request)
 
     async def run_in_process():
-        async with Client(build_server(tmp_path)) as mcp_client:
+        async with Client(build_page_analyst_server(tmp_path)) as mcp_client:
             tool_listing = await mcp_client.list_tools()
-            openai_tools = page_analyst.convert_mcp_tools_to_openai_format(tool_listing.tools)
-            return await page_analyst.analyse_page(mcp_client, openai_tools, 1)
+            openai_tools = agents.convert_mcp_tools_to_openai_format(tool_listing.tools)
+            return await agents.run_agent_loop(mcp_client, openai_tools, agents.PAGE_ANALYST_PROMPT,
+                                               "Analyse page 1.", "propose_redaction", 1)
     return asyncio.run(run_in_process())
 
 
@@ -105,7 +106,7 @@ def test_a_rejected_call_sent_again_is_blocked_and_the_model_told_to_move_on(tmp
 def test_agent_stops_at_the_turn_budget(tmp_path, monkeypatch):
     # A model that never stops asking for the page.
     endless_answers = []
-    for turn_index in range(page_analyst.MAX_MODEL_TURNS_PER_PAGE):
+    for turn_index in range(agents.MAX_MODEL_TURNS_PER_PAGE):
         endless_answers.append(make_answer("", [make_tool_call("call_" + str(turn_index), "read_page_text",
                                                                {"page_number": 1})]))
     scripted_model = ScriptedModel(endless_answers)
@@ -113,7 +114,7 @@ def test_agent_stops_at_the_turn_budget(tmp_path, monkeypatch):
     page_result = run_agent_on_test_page(tmp_path, monkeypatch, scripted_model)
 
     assert page_result["finished"] is False
-    assert len(page_result["steps"]) == page_analyst.MAX_MODEL_TURNS_PER_PAGE
+    assert len(page_result["steps"]) == agents.MAX_MODEL_TURNS_PER_PAGE
 
 
 def test_combining_keeps_every_rule_finding_and_repeats_agent_names():

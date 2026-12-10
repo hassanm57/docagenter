@@ -1,13 +1,17 @@
-"""The Page Analyst: the first agent. It reads each page through MCP tools and proposes
-redactions the rules missed, such as names inside transactions.
+"""The agents: the Page Analyst and the Attacker, and the loop they both run.
 
 Every tool-using agent runs the same loop:
     1. send the conversation and the list of tools to the model
     2. if the model asks for tools, run each one on the MCP server and add the results
     3. repeat until the model answers without asking for a tool, or the turn budget runs out
 
-The model only proposes. Code decides what happens to a proposal: the tool checks that the
-words really are on the page, and the policy later decides redact, keep or review.
+The two agents differ only in their instructions and in the MCP server they are given:
+    Page Analyst  sees the original page text   proposes redactions the rules missed
+    Attacker      sees only the redacted output  reports private data it can still read
+
+The models only propose and report. Code decides what happens next: tools check that the
+words really are on the page, the policy decides redact, keep or review, and plain code
+decides whether a file is released.
 
 Every model request goes through model_client, so with MODEL_MODE=cached a run can be
 replayed exactly: the same page gives the same requests, which hit the saved answers.
@@ -30,7 +34,7 @@ MAX_TOKENS_PER_TURN = 4096
 
 # For now the policy is written out here. In a later step it moves into a Skill file that
 # is loaded for the document type and region.
-SYSTEM_PROMPT = """You are the Page Analyst in a document privacy system. A bank statement is being \
+PAGE_ANALYST_PROMPT = """You are the Page Analyst in a document privacy system. A bank statement is being \
 prepared for an external auditor. The auditor checks the money, not the people.
 
 Rules have already redacted the obvious values; they appear as [redacted category]. Your job is to \
@@ -56,6 +60,35 @@ You may call it several times in one reply. Propose only the private words, not 
 in "Transfer to my uncle Bilal Shah" propose only "Bilal Shah".
 3. If a proposal is rejected, read the message and try again.
 4. When you are done, reply with one short sentence and no tool calls."""
+
+# The Attacker never sees the original or the list of redactions. It reads the output the
+# way an outsider would, so it can catch what detection missed, not only what it found.
+ATTACKER_PROMPT = """You are the Attacker in a document privacy system. You are given a bank statement \
+that was redacted before being sent to an external auditor. Black boxes cover the removed values, so \
+they are missing from the text you read.
+
+Act like someone who wants to learn private facts about the people in this document. Find every \
+private item that is still readable:
+- the name of any private person: the account holder, relatives, people sending or receiving money, \
+bank staff such as a relationship manager (person_name)
+- the employer that pays a salary (employer_name)
+- anything that reveals health, such as a clinic, hospital or pharmacy name (medical_remark)
+- ID, account, card or cheque numbers, phone numbers, emails, addresses and dates of birth, even \
+partly visible
+
+These are not private, so do not report them:
+- amounts, balances, dates, transaction types such as "IBFT to" or "POS purchase"
+- ordinary shops, restaurants and utility companies
+- the bank's own name, branch and contact details
+
+How to work:
+1. Call read_output_page_text for the page.
+2. Call report_leak once for each private item, copying exact_text word for word from its line. \
+You may call it several times in one reply. Report only the private words: in "Transfer to my uncle \
+Bilal Shah" report only "Bilal Shah".
+3. If a report is rejected, read the message and try again.
+4. When you are done, reply with one short sentence and no tool calls. If nothing private is readable, \
+say so without calling report_leak."""
 
 
 def convert_mcp_tools_to_openai_format(mcp_tools):
@@ -96,15 +129,19 @@ async def run_one_tool_call(mcp_client, tool_call, offered_tool_names):
     return read_tool_result_text(tool_result), tool_result.structured_content
 
 
-async def analyse_page(mcp_client, openai_tools, page_number):
-    """Runs the agent loop for one page. Returns its accepted findings and a log of every step."""
+async def run_agent_loop(mcp_client, openai_tools, system_prompt, user_message, recording_tool_name, page_number):
+    """Runs the agent loop for one page.
+
+    recording_tool_name is the tool whose accepted calls are the agent's results, such as
+    propose_redaction. Returns those results and a log of every step.
+    """
     offered_tool_names = []
     for openai_tool in openai_tools:
         offered_tool_names.append(openai_tool["function"]["name"])
 
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": "Analyse page " + str(page_number) + "."},
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_message},
     ]
     accepted_findings = []
     steps = []
@@ -143,7 +180,7 @@ async def analyse_page(mcp_client, openai_tools, page_number):
 
             result_text, structured_result = await run_one_tool_call(mcp_client, tool_call, offered_tool_names)
             outcome = "done"
-            if tool_call["function"]["name"] == "propose_redaction":
+            if tool_call["function"]["name"] == recording_tool_name:
                 outcome = "rejected"
                 if structured_result is not None and structured_result.get("accepted") is True:
                     accepted_findings.append(structured_result["finding"])
@@ -159,11 +196,12 @@ async def analyse_page(mcp_client, openai_tools, page_number):
             "summary": "stopped after " + str(MAX_MODEL_TURNS_PER_PAGE) + " turns"}
 
 
-async def analyse_document(job_folder, page_count):
+async def run_agent_on_every_page(server_arguments, system_prompt, user_message_start, recording_tool_name,
+                                  page_count):
     # The same Python that runs the pipeline starts the server, so it uses the same packages.
     server_parameters = StdioServerParameters(
         command=sys.executable,
-        args=["-m", "blackout.mcp_server", "--job-folder", job_folder],
+        args=["-m", "blackout.mcp_server"] + server_arguments,
         cwd=PROJECT_FOLDER,
     )
     page_results = []
@@ -173,10 +211,20 @@ async def analyse_document(job_folder, page_count):
         tool_listing = await mcp_client.list_tools()
         openai_tools = convert_mcp_tools_to_openai_format(tool_listing.tools)
         for page_number in range(1, page_count + 1):
-            page_results.append(await analyse_page(mcp_client, openai_tools, page_number))
+            page_result = await run_agent_loop(mcp_client, openai_tools, system_prompt,
+                                               user_message_start + " page " + str(page_number) + ".",
+                                               recording_tool_name, page_number)
+            page_results.append(page_result)
     return page_results
 
 
 def run_page_analyst(job_folder, page_count):
     """Plain entry point for code that is not async, such as a LangGraph node."""
-    return asyncio.run(analyse_document(job_folder, page_count))
+    return asyncio.run(run_agent_on_every_page(["--role", "page_analyst", "--job-folder", job_folder],
+                                               PAGE_ANALYST_PROMPT, "Analyse", "propose_redaction", page_count))
+
+
+def run_attacker(output_pdf_path, page_count):
+    """Runs the Attacker on a redacted file. Its server is given that file and nothing else."""
+    return asyncio.run(run_agent_on_every_page(["--role", "attacker", "--output-pdf", output_pdf_path],
+                                               ATTACKER_PROMPT, "Attack", "report_leak", page_count))

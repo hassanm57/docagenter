@@ -4,7 +4,7 @@ import os
 
 from mcp import Client
 
-from blackout.mcp_server import JOB_INPUT_FILE_NAME, build_server
+from blackout.mcp_server import JOB_INPUT_FILE_NAME, build_page_analyst_server
 
 
 def make_word(text, left, top):
@@ -28,7 +28,7 @@ def write_job(job_folder):
 
 def call_tool(job_folder, tool_name, arguments):
     async def call_in_process():
-        async with Client(build_server(job_folder)) as mcp_client:
+        async with Client(build_page_analyst_server(job_folder)) as mcp_client:
             return await mcp_client.call_tool(tool_name, arguments)
     return asyncio.run(call_in_process())
 

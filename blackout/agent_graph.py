@@ -28,7 +28,7 @@ from langgraph.graph import END, START, StateGraph
 from blackout.decompose import DocumentRejected, decompose_document
 from blackout.detectors import detect_and_merge, find_repeated_values, merge_findings
 from blackout.mcp_server import JOB_INPUT_FILE_NAME
-from blackout.page_analyst import run_page_analyst
+from blackout.agents import run_page_analyst
 from blackout.pipeline import collect_rule_regexes, load_rules_for_policy
 from blackout.policy import apply_policy, load_policy
 from blackout.redact import redact_document
