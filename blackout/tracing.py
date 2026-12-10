@@ -19,13 +19,15 @@ A new metadata field is therefore private until someone adds its name to SAFE_ME
 Settings come from .env: LANGFUSE_BASE_URL, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and
 TRACE_MODE. Without the keys, tracing is switched off and every call here does nothing.
 
-Run this file directly to send a test trace holding a canary value, then search Langfuse for it:
+Run this file directly for the canary check: it sends a trace holding a unique fake value,
+reads the stored trace back from Langfuse, and fails if the value is anywhere in it:
     uv run python -m blackout.tracing
 """
 
 import hashlib
 import os
 import subprocess
+import sys
 import time
 
 from dotenv import load_dotenv
@@ -188,9 +190,38 @@ def send_canary_trace():
     return canary_value, trace_id
 
 
+# Every field group the Langfuse v4 API can return, so the search covers the whole stored trace.
+ALL_OBSERVATION_FIELDS = "core,basic,time,io,metadata,model,usage,prompt,metrics,trace_context"
+CANARY_WAIT_SECONDS = 60
+
+
+def read_stored_trace_text(trace_id):
+    """Polls Langfuse until the trace has been stored, then returns all of it as text."""
+    client = get_tracing_client()
+    waited_seconds = 0
+    while waited_seconds < CANARY_WAIT_SECONDS:
+        # Langfuse stores events through a queue, so a new trace takes a few seconds to appear.
+        stored_page = client.api.observations.get_many(trace_id=trace_id, fields=ALL_OBSERVATION_FIELDS)
+        if len(stored_page.data) > 0:
+            return str(stored_page)
+        time.sleep(2)
+        waited_seconds = waited_seconds + 2
+    return None
+
+
 if __name__ == "__main__":
-    canary_value, trace_id = send_canary_trace()
     print("Trace mode: " + read_trace_mode())
-    print("Trace id: " + trace_id)
-    print("Canary value: " + canary_value)
-    print("Search Langfuse for the canary value. In real mode it must not appear anywhere.")
+    canary_value, trace_id = send_canary_trace()
+    print("Sent trace " + trace_id + " holding " + canary_value)
+
+    stored_text = read_stored_trace_text(trace_id)
+    if stored_text is None:
+        print("FAILED: the trace did not reach Langfuse within " + str(CANARY_WAIT_SECONDS) + " seconds")
+        sys.exit(1)
+    if canary_value in stored_text:
+        if read_trace_mode() == "real":
+            print("FAILED: the canary value was found in Langfuse")
+            sys.exit(1)
+        print("Found the canary value, as expected in synthetic mode")
+    else:
+        print("PASSED: the trace arrived and the canary value is nowhere in it")
