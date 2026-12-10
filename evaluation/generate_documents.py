@@ -54,6 +54,7 @@ CITIES_WITH_AREAS = {
 }
 EMPLOYERS = ["Margalla Software House", "Ravi Textiles Ltd", "Karakoram Foods (Pvt) Ltd", "Indus Valley Logistics"]
 MERCHANTS = ["Green Valley Grocers", "Metro Fuel Station 12", "Book Corner Cafe", "Hilltop Pharmacy Store", "Urban Shoe Co"]
+MEDICAL_MERCHANTS = ["Hilltop Pharmacy Store"]
 CLINICS = ["City Care Clinic", "Northside Family Clinic", "Hope Dental Centre"]
 UTILITY_COMPANIES = ["City Power Co", "Metro Gas Supply", "Fibernet Internet"]
 FEMALE_RELATIVES = ["sister", "mother", "aunt"]
@@ -177,9 +178,16 @@ def make_transactions(random_generator, fake_data, customer, opening_balance):
     for row_index in range(extra_row_count):
         row_type = random_generator.choice(["shop", "shop", "atm", "utility", "cheque", "incoming"])
         if row_type == "shop":
-            planned_rows.append({"kind": "debit", "amount": random_generator.randint(5, 300) * 50,
+            amount = random_generator.randint(5, 300) * 50
+            merchant = random_generator.choice(MERCHANTS)
+            # A pharmacy reveals health, so the project counts it as private like a clinic.
+            if merchant in MEDICAL_MERCHANTS:
+                merchant_category = "medical_remark"
+            else:
+                merchant_category = "merchant_name"
+            planned_rows.append({"kind": "debit", "amount": amount,
                                  "parts": [["POS purchase ", "transaction_description"],
-                                           [random_generator.choice(MERCHANTS), "merchant_name"]]})
+                                           [merchant, merchant_category]]})
         elif row_type == "atm":
             planned_rows.append({"kind": "debit", "amount": random_generator.randint(1, 20) * 1000,
                                  "parts": [["ATM cash withdrawal", "transaction_description"]]})
@@ -393,7 +401,11 @@ def draw_bank_statement(pdf_path, customer, transactions, opening_balance, relat
                               "footer_text", "footer_text")
     footer_x = draw_text_item(page, relationship_manager_name, footer_x, 795, "Helvetica", 7, "person_name",
                               "relationship_manager")
-    draw_text_item(page, " at " + branch["phone"] + ".", footer_x, 795, "Helvetica", 7, "footer_text", "footer_text")
+    footer_x = draw_text_item(page, " at ", footer_x, 795, "Helvetica", 7, "footer_text", "footer_text")
+    # The number given for a named staff member is counted as private, like the name beside it.
+    footer_x = draw_text_item(page, branch["phone"], footer_x, 795, "Helvetica", 7, "phone_number",
+                              "relationship_manager_phone")
+    draw_text_item(page, ".", footer_x, 795, "Helvetica", 7, "footer_text", "footer_text")
 
     footer_x = draw_text_item(page, "Account ending ", LEFT_MARGIN, 808, "Helvetica", 7, "footer_text", "footer_text")
     footer_x = draw_text_item(page, customer["account_digits"][-4:], footer_x, 808, "Helvetica", 7,
