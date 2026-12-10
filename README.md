@@ -16,7 +16,7 @@
 ---
 
 > [!NOTE]
-> **This project is in early development.** Digital PDFs are redacted end to end by a LangGraph pipeline with rules and a first agent, the Page Analyst, and the results are benchmarked below. The Attacker agent, Langfuse tracing and review app are not built yet. The complete design is in [PLAN.md](PLAN.md).
+> **This project is in early development.** Digital PDFs are redacted end to end by a LangGraph pipeline with rules, a Page Analyst agent, and an Attacker agent that drives a remediation loop. The results are benchmarked below. Langfuse tracing, the Adjudicator, scans and the review app are not built yet. The complete design is in [PLAN.md](PLAN.md).
 
 ## Overview
 
@@ -184,6 +184,33 @@ What this shows:
 - The review rate is high because the policy sends every medical finding to a person, and the agent now finds them.
 - The first run exposed a tool bug: a trailing full stop made the tool reject a correct proposal, and the agent spent its whole turn budget resending it. The fix, plus blocking repeated rejected calls, is in the history.
 
+### Benchmark 3: adding the Attacker and the remediation loop
+
+After redaction, an Attacker agent reads only the output file, with its own OCR, and reports anything private it can still read. It never sees the original. Plain code finds each reported value in the original, redacts every copy and runs the attack again, at most three times. A file the Attacker can still read, or whose reports code cannot place, is held for a person.
+
+The answer key was tightened at the same time: pharmacy payments and the phone number given for the relationship manager now count as private. Numbers below use the new key, so they are not directly comparable with Benchmark 2.
+
+| Metric | Smoke (10 documents) | Development (40 documents) | Target |
+| --- | --- | --- | --- |
+| Recall on critical data | 100% (30 of 30) | 100% (120 of 120) | ≥ 98% |
+| Recall across all categories | 93.9% (185 of 197) | **92.7%** (747 of 806, 90.7–94.3) | ≥ 93% |
+| Sensitive values still readable | 1.1% (2 of 187) | **2.5%** (19 of 766) | — |
+| Precision | 95.4% | 93.8% (748 of 797) | ≥ 85% |
+| Non-sensitive words wrongly redacted | 0.9% | 1.4% (51 of 3,766) | ≤ 5% |
+| Documents with a readable sensitive value | 20% (2 of 10) | 35% (14 of 40) | ≤ 3% |
+| Utility questions still answerable | 100% | 100% (240 of 240) | ≥ 90% |
+| Documents sent to human review | 100% | 100% | reported beside leakage |
+| Seconds per page | 72 | 68 | — |
+
+What this shows:
+
+- The Attacker found something in 32 of 40 development documents on its first attack, and the loop cleared everything it reported in all 40. Names went to 97.8% found and employers to 100%.
+- What still leaks is mostly one blind spot the two agents share: "POS purchase Hilltop Pharmacy Store" often reads as an ordinary shop to both. An attacker built on the same model as the detector inherits its blind spots.
+- An attacker over-reports once real leaks are gone ("my father", "your relationship manager"). Telling it that finding nothing is a good result reduced this but did not remove it.
+- Every document is held, because the policy sends every medical finding to a person and every statement has one. Lowering that review rate is the Adjudicator's job.
+- Each round re-runs redaction, OCR and the attack, so pages take about 70 seconds.
+- QR codes are still not handled (week 4).
+
 Traces from real documents are masked so they hold no document content. See [Evaluation](PLAN.md#evaluation) for datasets and experiments.
 
 ## Getting started
@@ -237,7 +264,7 @@ The MIDV-2020 scans only label the face and the document corners. The converter 
 - [x] **Week 2:** First end-to-end redaction of a digital PDF (rules only, benchmarked)
 - [ ] **Week 3:** MCP server, LangGraph graph, Page Analyst and Skills (all done except Skills)
 - [ ] **Week 4:** Scans, faces, signatures, codes and hidden content
-- [ ] **Week 5:** Attacker agent, remediation loop and planted-fault tests
+- [ ] **Week 5:** Attacker agent, remediation loop and planted-fault tests (all done except planted-fault tests)
 - [ ] **Week 6:** Human review web app
 - [ ] **Week 7:** Benchmarks and tuning
 - [ ] **Week 8:** One-command setup and demo video
