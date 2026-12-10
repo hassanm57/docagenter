@@ -4,7 +4,14 @@ import json
 from mcp import Client
 
 import blackout.agents as agents
-from blackout.agent_graph import combine_findings_node
+from blackout.agent_graph import (
+    MAX_REMEDIATION_ROUNDS,
+    combine_findings_node,
+    decide_release_node,
+    remediate_node,
+    route_after_attack,
+    route_after_remediate,
+)
 from blackout.mcp_server import build_page_analyst_server
 from tests.test_mcp_server import write_job
 
@@ -137,3 +144,62 @@ def test_combining_keeps_every_rule_finding_and_repeats_agent_names():
     assert ("Muzhir Raashid", 100) in texts_and_tops
     # The second mention, which the agent never proposed, is found by the repeat search.
     assert ("Muzhir Raashid", 200) in texts_and_tops
+
+
+def make_pharmacy_pages():
+    def word(text, left, top):
+        return {"page": 1, "text": text, "box": [left, top, left + 40, top + 10]}
+    words = []
+    # The same pharmacy is paid twice, on two rows.
+    for top in [100, 200]:
+        words.append(word("Payment", 50, top))
+        words.append(word("Hilltop", 100, top))
+        words.append(word("Pharmacy", 145, top))
+    return [{"page_number": 1, "words": words}]
+
+
+def make_report(text):
+    return {"page": 1, "row_box": [50, 100, 300, 110], "category": "medical_remark", "text": text,
+            "detector": "attacker", "confidence": 0.7, "reason": "a pharmacy reveals health"}
+
+
+def test_remediation_hides_every_copy_of_a_reported_value():
+    state = {"pages": make_pharmacy_pages(), "findings": [], "attacker_reports": [make_report("Hilltop Pharmacy")]}
+
+    update = remediate_node(state)
+
+    tops = []
+    for finding in update["findings"]:
+        tops.append(finding["box"][1])
+    # The Attacker named only the first row; the second copy is hidden in the same round.
+    assert sorted(tops) == [100, 200]
+    assert update["unmatched_reports"] == []
+    assert route_after_remediate(update) == "fixed"
+
+
+def test_report_that_is_not_in_the_original_is_kept_for_a_person():
+    # An OCR misreading cannot be placed on the original page safely.
+    state = {"pages": make_pharmacy_pages(), "findings": [], "attacker_reports": [make_report("Hi1ltop Pharrnacy")]}
+
+    update = remediate_node(state)
+
+    assert update["unmatched_reports"] == [{"page": 1, "category": "medical_remark"}]
+    assert route_after_remediate(update) == "stuck"
+
+
+def test_attack_routes_to_release_when_clean_and_stops_after_the_last_round():
+    assert route_after_attack({"attacker_reports": [], "attack_round": 1}) == "clean"
+    assert route_after_attack({"attacker_reports": [make_report("x")], "attack_round": 1}) == "remediate"
+    assert route_after_attack({"attacker_reports": [make_report("x")],
+                               "attack_round": MAX_REMEDIATION_ROUNDS + 1}) == "out_of_rounds"
+
+
+def test_file_is_held_while_the_attacker_still_reads_something():
+    held = decide_release_node({"hold_reasons": [], "leaks": [], "attacker_reports": [make_report("x")],
+                                "attack_round": 4, "unmatched_reports": []})
+    released = decide_release_node({"hold_reasons": [], "leaks": [], "attacker_reports": [],
+                                    "attack_round": 2, "unmatched_reports": []})
+
+    assert held["status"] == "held"
+    assert "the attacker still read 1 private items after 3 fixes" in held["hold_reasons"]
+    assert released["status"] == "released"
