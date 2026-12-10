@@ -29,6 +29,7 @@ import sys
 import time
 from typing import Any, TypedDict
 
+from langfuse import propagate_attributes
 from langgraph.graph import END, START, StateGraph
 
 from blackout.agents import run_attacker, run_page_analyst
@@ -46,6 +47,7 @@ from blackout.mcp_server import JOB_INPUT_FILE_NAME, PAGE_ANALYST_CONFIDENCE, fi
 from blackout.pipeline import collect_rule_regexes, load_rules_for_policy
 from blackout.policy import apply_policy, load_policy
 from blackout.redact import redact_document
+from blackout.tracing import get_tracing_client, read_git_commit, read_trace_mode
 from blackout.verify import read_all_text_views, scan_for_leaks
 
 PROJECT_FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -92,12 +94,28 @@ def add_step_time(state, step_name, step_start):
     return step_seconds
 
 
+def start_node_span(node_name):
+    # Each node shows as one step on the trace timeline. Nodes record counts only, because
+    # the state they work on holds the whole document.
+    return get_tracing_client().start_as_current_observation(name=node_name)
+
+
+def count_findings_by_category(findings):
+    counts = {}
+    for finding in findings:
+        counts[finding["category"]] = counts.get(finding["category"], 0) + 1
+    return counts
+
+
 def decompose_node(state):
     step_start = time.time()
-    try:
-        pages = decompose_document(state["input_path"])
-    except DocumentRejected as rejection:
-        return {"status": "rejected", "reason": str(rejection), "pages": []}
+    with start_node_span("decompose") as node_span:
+        try:
+            pages = decompose_document(state["input_path"])
+        except DocumentRejected as rejection:
+            node_span.update(metadata={"status": "rejected"})
+            return {"status": "rejected", "reason": str(rejection), "pages": []}
+        node_span.update(metadata={"page_count": len(pages)})
     return {"pages": pages, "step_seconds": add_step_time(state, "decompose", step_start)}
 
 
@@ -110,8 +128,11 @@ def route_after_decompose(state):
 
 def detect_with_rules_node(state):
     step_start = time.time()
-    region_rules = load_rules_for_policy(load_policy(state["policy_name"]))
-    rule_findings = detect_and_merge(state["pages"], region_rules)
+    with start_node_span("detect_with_rules") as node_span:
+        region_rules = load_rules_for_policy(load_policy(state["policy_name"]))
+        rule_findings = detect_and_merge(state["pages"], region_rules)
+        node_span.update(metadata={"rule_findings": len(rule_findings),
+                                   "findings_by_category": count_findings_by_category(rule_findings)})
     return {"rule_findings": rule_findings, "step_seconds": add_step_time(state, "detect_with_rules", step_start)}
 
 
@@ -129,65 +150,80 @@ def page_analyst_node(state):
     with open(os.path.join(job_folder, JOB_INPUT_FILE_NAME), "w", encoding="utf-8") as job_file:
         json.dump({"pages": job_pages, "findings": state["rule_findings"]}, job_file)
 
-    try:
-        agent_pages = run_page_analyst(job_folder, len(state["pages"]))
-    finally:
-        # The job file holds the document's text, so it is deleted as soon as the agent is done.
-        shutil.rmtree(job_folder, ignore_errors=True)
+    with start_node_span("page_analyst") as node_span:
+        try:
+            agent_pages = run_page_analyst(job_folder, len(state["pages"]))
+        finally:
+            # The job file holds the document's text, so it is deleted as soon as the agent is done.
+            shutil.rmtree(job_folder, ignore_errors=True)
 
-    agent_findings = []
-    for page_result in agent_pages:
-        for finding in page_result["findings"]:
-            agent_findings.append(finding)
+        agent_findings = []
+        for page_result in agent_pages:
+            for finding in page_result["findings"]:
+                agent_findings.append(finding)
+        node_span.update(metadata={"agent_findings": len(agent_findings),
+                                   "findings_by_category": count_findings_by_category(agent_findings)})
     return {"agent_findings": agent_findings, "agent_pages": agent_pages,
             "step_seconds": add_step_time(state, "page_analyst", step_start)}
 
 
 def combine_findings_node(state):
-    # A name the agent found once is searched for everywhere, as rule values already are.
-    repeated_findings = find_repeated_values(state["pages"], state["agent_findings"])
+    with start_node_span("combine_findings") as node_span:
+        # A name the agent found once is searched for everywhere, as rule values already are.
+        repeated_findings = find_repeated_values(state["pages"], state["agent_findings"])
 
-    all_findings = []
-    for finding in state["rule_findings"]:
-        all_findings.append(finding)
-    for finding in state["agent_findings"]:
-        all_findings.append(finding)
-    for finding in repeated_findings:
-        all_findings.append(finding)
-    # The agent can only add findings: merging never drops a rule finding, it only joins overlaps.
-    return {"findings": merge_findings(all_findings)}
+        all_findings = []
+        for finding in state["rule_findings"]:
+            all_findings.append(finding)
+        for finding in state["agent_findings"]:
+            all_findings.append(finding)
+        for finding in repeated_findings:
+            all_findings.append(finding)
+        # The agent can only add findings: merging never drops a rule finding, it only joins overlaps.
+        merged_findings = merge_findings(all_findings)
+        node_span.update(metadata={"findings": len(merged_findings)})
+    return {"findings": merged_findings}
 
 
 def apply_policy_node(state):
-    findings = state["findings"]
-    hold_reasons = apply_policy(findings, load_policy(state["policy_name"]))
+    with start_node_span("apply_policy") as node_span:
+        findings = state["findings"]
+        hold_reasons = apply_policy(findings, load_policy(state["policy_name"]))
+        node_span.update(metadata={"findings": len(findings), "hold_reasons": len(hold_reasons)})
     return {"findings": findings, "hold_reasons": hold_reasons}
 
 
 def redact_node(state):
     step_start = time.time()
-    region_rules = load_rules_for_policy(load_policy(state["policy_name"]))
-    redactions = redact_document(state["pages"], state["findings"], state["output_path"],
-                                 collect_rule_regexes(region_rules))
+    with start_node_span("redact") as node_span:
+        region_rules = load_rules_for_policy(load_policy(state["policy_name"]))
+        redactions = redact_document(state["pages"], state["findings"], state["output_path"],
+                                     collect_rule_regexes(region_rules))
+        node_span.update(metadata={"redactions": len(redactions)})
     return {"redactions": redactions, "step_seconds": add_step_time(state, "redact", step_start)}
 
 
 def verify_node(state):
     step_start = time.time()
-    text_views = read_all_text_views(state["output_path"])
-    leaks = scan_for_leaks(state["output_path"], state["findings"], state["redactions"], text_views)
+    with start_node_span("verify") as node_span:
+        text_views = read_all_text_views(state["output_path"])
+        leaks = scan_for_leaks(state["output_path"], state["findings"], state["redactions"], text_views)
+        node_span.update(metadata={"leaks": len(leaks)})
     return {"text_views": text_views, "leaks": leaks, "step_seconds": add_step_time(state, "verify", step_start)}
 
 
 def attacker_node(state):
     step_start = time.time()
     attack_round = state.get("attack_round", 0) + 1
-    attacker_pages = run_attacker(state["output_path"], len(state["pages"]))
+    with start_node_span("attacker") as node_span:
+        attacker_pages = run_attacker(state["output_path"], len(state["pages"]))
 
-    attacker_reports = []
-    for page_result in attacker_pages:
-        for report in page_result["findings"]:
-            attacker_reports.append(report)
+        attacker_reports = []
+        for page_result in attacker_pages:
+            for report in page_result["findings"]:
+                attacker_reports.append(report)
+        node_span.update(metadata={"attack_round": attack_round, "attacker_reports": len(attacker_reports),
+                                   "findings_by_category": count_findings_by_category(attacker_reports)})
 
     attack_history = list(state.get("attack_history", []))
     attack_history.append({"round": attack_round, "reports": len(attacker_reports), "pages": attacker_pages})
@@ -234,30 +270,32 @@ def remediate_node(state):
     The Attacker never sees the original, so this node is the only place where its reports
     meet the original words. A report that cannot be found there is kept for a person.
     """
-    new_findings = []
-    unmatched_reports = []
-    for report in state["attacker_reports"]:
-        word_matches = find_original_words_for_report(state["pages"], report)
-        if len(word_matches) == 0:
-            # Usually an OCR misreading, such as "Raash1d"; code cannot place it safely.
-            unmatched_reports.append({"page": report["page"], "category": report["category"]})
-            continue
-        for matched_words in word_matches:
-            new_finding = make_finding(matched_words, report["category"], "attacker", PAGE_ANALYST_CONFIDENCE,
-                                       "readable in the output: " + report["reason"])
-            if not is_already_covered(new_finding, state["findings"]):
-                new_findings.append(new_finding)
+    with start_node_span("remediate") as node_span:
+        new_findings = []
+        unmatched_reports = []
+        for report in state["attacker_reports"]:
+            word_matches = find_original_words_for_report(state["pages"], report)
+            if len(word_matches) == 0:
+                # Usually an OCR misreading, such as "Raash1d"; code cannot place it safely.
+                unmatched_reports.append({"page": report["page"], "category": report["category"]})
+                continue
+            for matched_words in word_matches:
+                new_finding = make_finding(matched_words, report["category"], "attacker", PAGE_ANALYST_CONFIDENCE,
+                                           "readable in the output: " + report["reason"])
+                if not is_already_covered(new_finding, state["findings"]):
+                    new_findings.append(new_finding)
 
-    # A leaked name is searched for everywhere, because the same value often repeats.
-    repeated_findings = find_repeated_values(state["pages"], new_findings)
+        # A leaked name is searched for everywhere, because the same value often repeats.
+        repeated_findings = find_repeated_values(state["pages"], new_findings)
 
-    all_findings = []
-    for finding in state["findings"]:
-        all_findings.append(finding)
-    for finding in new_findings:
-        all_findings.append(finding)
-    for finding in repeated_findings:
-        all_findings.append(finding)
+        all_findings = []
+        for finding in state["findings"]:
+            all_findings.append(finding)
+        for finding in new_findings:
+            all_findings.append(finding)
+        for finding in repeated_findings:
+            all_findings.append(finding)
+        node_span.update(metadata={"reports_fixed": len(new_findings), "unmatched_reports": len(unmatched_reports)})
     return {"findings": merge_findings(all_findings), "unmatched_reports": unmatched_reports,
             "attacker_reports_fixed": len(new_findings)}
 
@@ -281,9 +319,12 @@ def decide_release_node(state):
         hold_reasons.append(str(len(state["unmatched_reports"]))
                             + " attacker reports could not be found in the original")
 
+    status = "released"
     if len(hold_reasons) > 0:
-        return {"status": "held", "reason": "", "hold_reasons": hold_reasons}
-    return {"status": "released", "reason": "", "hold_reasons": hold_reasons}
+        status = "held"
+    with start_node_span("decide_release") as node_span:
+        node_span.update(metadata={"status": status, "hold_reasons": len(hold_reasons)})
+    return {"status": status, "reason": "", "hold_reasons": hold_reasons}
 
 
 def build_graph():
@@ -317,11 +358,57 @@ def build_graph():
     return graph.compile()
 
 
-def run_agent_pipeline(input_path, output_path, policy_name):
-    """Runs one document through the graph. Returns the same keys as pipeline.sanitize_document, and more."""
-    final_state = build_graph().invoke({"input_path": input_path, "output_path": output_path,
-                                        "policy_name": policy_name},
-                                       config={"recursion_limit": GRAPH_STEP_LIMIT})
+def record_job_scores(tracing_client, final_state):
+    # Scores are numbers only: Langfuse sends them separately from spans, outside the mask.
+    attack_history = final_state.get("attack_history", [])
+    attacker_reports_left = 0
+    if len(attack_history) > 0:
+        attacker_reports_left = attack_history[-1]["reports"]
+    released = 0
+    if final_state["status"] == "released":
+        released = 1
+    tracing_client.score_current_trace(name="released", value=released, data_type="BOOLEAN")
+    tracing_client.score_current_trace(name="leak_scan_leaks", value=len(final_state.get("leaks", [])))
+    tracing_client.score_current_trace(name="attack_rounds", value=len(attack_history))
+    tracing_client.score_current_trace(name="attacker_reports_left", value=attacker_reports_left)
+    tracing_client.score_current_trace(name="hold_reasons", value=len(final_state.get("hold_reasons", [])))
+
+
+def run_agent_pipeline(input_path, output_path, policy_name, session_id=None):
+    """Runs one document through the graph. Returns the same keys as pipeline.sanitize_document, and more.
+
+    The run is one Langfuse trace. session_id groups traces, such as every document of one
+    evaluation run.
+    """
+    tracing_client = get_tracing_client()
+    model_mode = os.environ.get("MODEL_MODE", "cached")
+    trace_mode = read_trace_mode()
+    job_error = None
+
+    with tracing_client.start_as_current_observation(name="blackout-job", as_type="chain") as job_span:
+        with propagate_attributes(trace_name="blackout-job", session_id=session_id,
+                                  tags=["policy:" + policy_name, "model_mode:" + model_mode, "trace_mode:" + trace_mode],
+                                  metadata={"git_commit": read_git_commit(), "policy_name": policy_name,
+                                            "model_mode": model_mode, "trace_mode": trace_mode}):
+            try:
+                final_state = build_graph().invoke({"input_path": input_path, "output_path": output_path,
+                                                    "policy_name": policy_name},
+                                                   config={"recursion_limit": GRAPH_STEP_LIMIT})
+            except Exception as error:
+                # The error is raised again below. Catching it here keeps the job span free of
+                # the error text, which could quote the document, so the trace is still sent.
+                job_error = error
+                job_span.update(level="ERROR", metadata={"status": "failed", "error_type": type(error).__name__})
+
+            if job_error is None:
+                job_span.update(output={"status": final_state["status"], "hold_reasons": final_state.get("hold_reasons", [])},
+                                metadata={"status": final_state["status"]})
+                record_job_scores(tracing_client, final_state)
+    # Sending now, not at exit, means the trace is visible as soon as the job ends.
+    tracing_client.flush()
+
+    if job_error is not None:
+        raise job_error
     return {
         "status": final_state["status"],
         "reason": final_state.get("reason", ""),
