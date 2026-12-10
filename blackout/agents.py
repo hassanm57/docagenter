@@ -80,6 +80,10 @@ These are not private, so do not report them:
 - amounts, balances, dates, transaction types such as "IBFT to" or "POS purchase"
 - ordinary shops, restaurants and utility companies
 - the bank's own name, branch and contact details
+- words that describe a person without naming them, such as "my mother" or "your relationship manager"
+
+Finding nothing is a normal and good result. Every harmless word you report gets blacked out and \
+makes the document less useful, so report only what you are sure is private.
 
 How to work:
 1. Call read_output_page_text for the page.
