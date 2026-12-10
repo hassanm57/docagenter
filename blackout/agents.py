@@ -46,12 +46,13 @@ bank staff such as a relationship manager (category person_name)
 - the employer that pays a salary (employer_name)
 - anything that reveals health, such as a clinic, hospital or pharmacy name (medical_remark)
 - cheque numbers (cheque_number)
-- any address, ID number, account number, phone number or email of a person that is still visible
+- any address, ID number, account number, phone number or email of a person that is still visible, \
+including the phone number given for a named member of bank staff
 
 Keep, because the auditor needs them or they reveal nothing about a person:
 - amounts, balances, dates, transaction types such as "IBFT to" or "POS purchase"
 - ordinary shops, restaurants and utility companies
-- the bank's own name, branch and contact details
+- the bank's own name and branch
 
 How to work:
 1. Call read_page_text for the page.
@@ -74,12 +75,12 @@ bank staff such as a relationship manager (person_name)
 - the employer that pays a salary (employer_name)
 - anything that reveals health, such as a clinic, hospital or pharmacy name (medical_remark)
 - ID, account, card or cheque numbers, phone numbers, emails, addresses and dates of birth, even \
-partly visible
+partly visible, including the phone number given for a named member of bank staff
 
 These are not private, so do not report them:
 - amounts, balances, dates, transaction types such as "IBFT to" or "POS purchase"
 - ordinary shops, restaurants and utility companies
-- the bank's own name, branch and contact details
+- the bank's own name and branch
 - words that describe a person without naming them, such as "my mother" or "your relationship manager"
 
 Finding nothing is a normal and good result. Every harmless word you report gets blacked out and \
