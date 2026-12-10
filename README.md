@@ -16,7 +16,7 @@
 ---
 
 > [!NOTE]
-> **This project is in early development.** Digital PDFs are redacted end to end by a LangGraph pipeline with rules, a Page Analyst agent, and an Attacker agent that drives a remediation loop. The results are benchmarked below. Langfuse tracing, the Adjudicator, scans and the review app are not built yet. The complete design is in [PLAN.md](PLAN.md).
+> **This project is in early development.** Digital PDFs are redacted end to end by a LangGraph pipeline with rules, a Page Analyst agent, and an Attacker agent that drives a remediation loop. Every job is traced in a self-hosted Langfuse. The results are benchmarked below. The Adjudicator, scans and the review app are not built yet. The complete design is in [PLAN.md](PLAN.md).
 
 ## Overview
 
@@ -246,6 +246,19 @@ uv run python -m blackout.model_client
 
 Everything is written to `data/`, which is never committed.
 
+### Tracing with Langfuse
+
+Langfuse runs locally in Docker. Fill in the Langfuse lines of `.env` (`.env.example` explains each), then:
+
+```powershell
+docker compose --profile langfuse up -d     # first start downloads about 3 GB of images
+uv run python -m blackout.tracing           # sends a canary trace; search Langfuse for the printed value
+```
+
+Open http://localhost:3000 and sign in with `LANGFUSE_INIT_USER_EMAIL` and `LANGFUSE_INIT_USER_PASSWORD`. Each document is one trace. Inside it, graph nodes are spans, each agent's work on a page is an agent observation, model requests are generations with token counts, and MCP calls are tool observations. Scores record the release decision, leak scan hits, attack rounds and what the Attacker could still read.
+
+`TRACE_MODE=real` (the default) keeps only names, counts, timings and IDs. Every other attribute is removed before it leaves the process, and steps that failed with an error message are not sent at all. This is an allow-list in [`blackout/tracing.py`](blackout/tracing.py), not a search for secrets, and [`tests/test_tracing.py`](tests/test_tracing.py) checks it with a canary value. Evaluation runs use `synthetic`, because generated documents hold only fake data.
+
 ## Public datasets
 
 | Dataset | Used for | Licence |
@@ -260,9 +273,9 @@ The MIDV-2020 scans only label the face and the document corners. The converter 
 ## Roadmap
 
 - [x] Project plan
-- [ ] **Week 1:** Langfuse, model client, document generator and scorer (all done except Langfuse)
+- [x] **Week 1:** Langfuse, model client, document generator and scorer
 - [x] **Week 2:** First end-to-end redaction of a digital PDF (rules only, benchmarked)
-- [ ] **Week 3:** MCP server, LangGraph graph, Page Analyst and Skills (all done except Skills)
+- [ ] **Week 3:** MCP server, LangGraph graph, Page Analyst, Skills and masked job traces (all done except Skills)
 - [ ] **Week 4:** Scans, faces, signatures, codes and hidden content
 - [ ] **Week 5:** Attacker agent, remediation loop and planted-fault tests (all done except planted-fault tests)
 - [ ] **Week 6:** Human review web app
