@@ -53,6 +53,19 @@ def test_redacting_the_whole_page_is_caught_by_over_redaction():
     assert read_metric(report, "over_redaction") == 1.0
 
 
+def test_covered_punctuation_is_not_over_redaction():
+    record = dict(GROUND_TRUTH_RECORD)
+    record["items"] = list(GROUND_TRUTH_RECORD["items"])
+    # A lone full stop right after the name, inside the padded box.
+    record["items"].append({"page": 1, "category": "footer_text", "field_name": "footer", "text": ".",
+                            "box": [100, 10, 103, 20]})
+    predictions = [{"document_id": "test/document", "redactions": [{"page": 1, "box": [50, 10, 104, 20]}]}]
+
+    report = score_dataset([record], predictions, SENSITIVE_CATEGORIES)
+
+    assert read_metric(report, "over_redaction") == 0.0
+
+
 def test_box_that_misses_the_edge_of_a_value_does_not_count_as_found():
     # Covering 80% of the ID leaves digits readable, so it must not count for recall.
     report = score_redactions([[50, 10, 100, 20], [50, 30, 114, 40]])

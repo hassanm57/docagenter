@@ -105,6 +105,13 @@ def build_redaction_masks(page_sizes, redactions, grid_cells_per_unit):
     return redaction_masks
 
 
+def has_letter_or_digit(text):
+    for character in text:
+        if character.isalnum():
+            return True
+    return False
+
+
 def score_document(ground_truth_record, redactions, sensitive_categories):
     grid_cells_per_unit = GRID_CELLS_PER_UNIT[ground_truth_record.get("coordinate_unit", "pixels")]
     page_sizes = read_page_sizes(ground_truth_record)
@@ -142,6 +149,10 @@ def score_document(ground_truth_record, redactions, sensitive_categories):
                 if is_found:
                     document_counts["critical_items_found"] = document_counts["critical_items_found"] + 1
         else:
+            # A lone full stop or bar carries no information, and the padding of a box beside
+            # it often covers it, so counting it would report harm where there is none.
+            if not has_letter_or_digit(item.get("text", "x")):
+                continue
             document_counts["safe_items"] = document_counts["safe_items"] + 1
             if covered_share > ITEM_COVERED_FOR_OVER_REDACTION:
                 document_counts["safe_items_over_redacted"] = document_counts["safe_items_over_redacted"] + 1
