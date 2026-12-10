@@ -25,6 +25,7 @@ import sys
 from mcp import Client, StdioServerParameters
 
 from blackout.model_client import send_chat_request
+from blackout.tracing import calculate_prompt_version, get_tracing_client
 
 PROJECT_FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -134,12 +135,36 @@ async def run_one_tool_call(mcp_client, tool_call, offered_tool_names):
     return read_tool_result_text(tool_result), tool_result.structured_content
 
 
-async def run_agent_loop(mcp_client, openai_tools, system_prompt, user_message, recording_tool_name, page_number):
-    """Runs the agent loop for one page.
+async def run_agent_loop(mcp_client, openai_tools, agent_name, system_prompt, user_message, recording_tool_name,
+                         page_number):
+    """Runs the agent loop for one page, traced as one agent observation.
 
     recording_tool_name is the tool whose accepted calls are the agent's results, such as
     propose_redaction. Returns those results and a log of every step.
     """
+    tracing_client = get_tracing_client()
+    with tracing_client.start_as_current_observation(name=agent_name + " page " + str(page_number),
+                                                     as_type="agent") as agent_span:
+        page_result = await run_agent_turns(mcp_client, openai_tools, system_prompt, user_message,
+                                            recording_tool_name, page_number)
+
+        accepted_count = 0
+        rejected_count = 0
+        for step in page_result["steps"]:
+            for tool_call_log in step["tool_calls"]:
+                if tool_call_log.endswith(":accepted"):
+                    accepted_count = accepted_count + 1
+                if tool_call_log.endswith(":rejected") or tool_call_log.endswith(":repeat_blocked"):
+                    rejected_count = rejected_count + 1
+        agent_span.update(output={"summary": page_result["summary"]},
+                          metadata={"agent_name": agent_name, "page_number": page_number,
+                                    "prompt_version": calculate_prompt_version(system_prompt),
+                                    "turns": len(page_result["steps"]), "finished": page_result["finished"],
+                                    "accepted": accepted_count, "rejected": rejected_count})
+    return page_result
+
+
+async def run_agent_turns(mcp_client, openai_tools, system_prompt, user_message, recording_tool_name, page_number):
     offered_tool_names = []
     for openai_tool in openai_tools:
         offered_tool_names.append(openai_tool["function"]["name"])
@@ -183,15 +208,21 @@ async def run_agent_loop(mcp_client, openai_tools, system_prompt, user_message, 
                                             "Change it, or move on to the next value."})
                 continue
 
-            result_text, structured_result = await run_one_tool_call(mcp_client, tool_call, offered_tool_names)
-            outcome = "done"
-            if tool_call["function"]["name"] == recording_tool_name:
-                outcome = "rejected"
-                if structured_result is not None and structured_result.get("accepted") is True:
-                    accepted_findings.append(structured_result["finding"])
-                    outcome = "accepted"
-                else:
-                    rejected_call_texts.append(call_text)
+            with get_tracing_client().start_as_current_observation(
+                    name=tool_call["function"]["name"], as_type="tool",
+                    input=tool_call["function"]["arguments"]) as tool_span:
+                result_text, structured_result = await run_one_tool_call(mcp_client, tool_call, offered_tool_names)
+                outcome = "done"
+                if tool_call["function"]["name"] == recording_tool_name:
+                    outcome = "rejected"
+                    if structured_result is not None and structured_result.get("accepted") is True:
+                        accepted_findings.append(structured_result["finding"])
+                        outcome = "accepted"
+                    else:
+                        rejected_call_texts.append(call_text)
+                tool_span.update(output=result_text,
+                                 metadata={"tool_name": tool_call["function"]["name"], "outcome": outcome,
+                                           "turn_number": turn_number})
             step["tool_calls"].append(tool_call["function"]["name"] + ":" + outcome)
             # Each result is tied to the call it answers by its id.
             messages.append({"role": "tool", "tool_call_id": tool_call["id"], "content": result_text})
@@ -201,8 +232,8 @@ async def run_agent_loop(mcp_client, openai_tools, system_prompt, user_message, 
             "summary": "stopped after " + str(MAX_MODEL_TURNS_PER_PAGE) + " turns"}
 
 
-async def run_agent_on_every_page(server_arguments, system_prompt, user_message_start, recording_tool_name,
-                                  page_count):
+async def run_agent_on_every_page(server_arguments, agent_name, system_prompt, user_message_start,
+                                  recording_tool_name, page_count):
     # The same Python that runs the pipeline starts the server, so it uses the same packages.
     server_parameters = StdioServerParameters(
         command=sys.executable,
@@ -216,7 +247,7 @@ async def run_agent_on_every_page(server_arguments, system_prompt, user_message_
         tool_listing = await mcp_client.list_tools()
         openai_tools = convert_mcp_tools_to_openai_format(tool_listing.tools)
         for page_number in range(1, page_count + 1):
-            page_result = await run_agent_loop(mcp_client, openai_tools, system_prompt,
+            page_result = await run_agent_loop(mcp_client, openai_tools, agent_name, system_prompt,
                                                user_message_start + " page " + str(page_number) + ".",
                                                recording_tool_name, page_number)
             page_results.append(page_result)
@@ -226,10 +257,11 @@ async def run_agent_on_every_page(server_arguments, system_prompt, user_message_
 def run_page_analyst(job_folder, page_count):
     """Plain entry point for code that is not async, such as a LangGraph node."""
     return asyncio.run(run_agent_on_every_page(["--role", "page_analyst", "--job-folder", job_folder],
-                                               PAGE_ANALYST_PROMPT, "Analyse", "propose_redaction", page_count))
+                                               "page_analyst", PAGE_ANALYST_PROMPT, "Analyse", "propose_redaction",
+                                               page_count))
 
 
 def run_attacker(output_pdf_path, page_count):
     """Runs the Attacker on a redacted file. Its server is given that file and nothing else."""
     return asyncio.run(run_agent_on_every_page(["--role", "attacker", "--output-pdf", output_pdf_path],
-                                               ATTACKER_PROMPT, "Attack", "report_leak", page_count))
+                                               "attacker", ATTACKER_PROMPT, "Attack", "report_leak", page_count))

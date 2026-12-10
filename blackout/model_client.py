@@ -26,6 +26,8 @@ import urllib.request
 
 from dotenv import load_dotenv
 
+from blackout.tracing import get_tracing_client
+
 PROJECT_FOLDER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE_FOLDER = os.path.join(PROJECT_FOLDER, "data", "model_cache")
 ALLOWED_MODEL_MODES = ["live", "cached", "replay"]
@@ -134,25 +136,40 @@ def send_chat_request(messages, tools=None, response_schema=None, max_tokens=102
     del key_parts["model"]
     request_key = calculate_request_key(key_parts)
 
-    response_data = None
-    answer_source = "server"
-    if model_settings["mode"] == "cached" or model_settings["mode"] == "replay":
-        response_data = read_saved_answer(request_key)
-        if response_data is not None:
-            answer_source = "cache"
+    # Only the file name is traced: the folder path on the GPU PC says nothing useful.
+    model_file_name = model_settings["model_name"].replace("\\", "/").split("/")[-1]
+    # In real trace mode the mask removes the messages and the answer before anything is sent;
+    # the token counts and timings stay.
+    with get_tracing_client().start_as_current_observation(
+            name="model call", as_type="generation", model=model_file_name,
+            model_parameters={"temperature": 0, "max_tokens": max_tokens},
+            input=messages) as generation:
+        response_data = None
+        answer_source = "server"
+        if model_settings["mode"] == "cached" or model_settings["mode"] == "replay":
+            response_data = read_saved_answer(request_key)
+            if response_data is not None:
+                answer_source = "cache"
 
-    if response_data is None:
-        if model_settings["mode"] == "replay":
-            raise RuntimeError("Replay mode has no saved answer for this request (key " + request_key + ")")
+        if response_data is None:
+            if model_settings["mode"] == "replay":
+                raise RuntimeError("Replay mode has no saved answer for this request (key " + request_key + ")")
 
-        start_time = time.time()
-        response_data = post_to_server(model_settings, request_body)
-        response_data["seconds_taken"] = round(time.time() - start_time, 2)
-        save_answer(request_key, response_data)
+            start_time = time.time()
+            response_data = post_to_server(model_settings, request_body)
+            response_data["seconds_taken"] = round(time.time() - start_time, 2)
+            save_answer(request_key, response_data)
+
+        usage = response_data.get("usage", {})
+        generation.update(
+            output=response_data["choices"][0]["message"],
+            usage_details={"input": usage.get("prompt_tokens", 0), "output": usage.get("completion_tokens", 0)},
+            metadata={"answer_source": answer_source, "seconds_taken": response_data.get("seconds_taken", 0)},
+        )
 
     return {
         "message": response_data["choices"][0]["message"],
-        "usage": response_data.get("usage", {}),
+        "usage": usage,
         "seconds_taken": response_data.get("seconds_taken", 0),
         "answer_source": answer_source,
         "request_key": request_key,

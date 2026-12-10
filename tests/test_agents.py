@@ -48,7 +48,7 @@ def run_agent_on_test_page(tmp_path, monkeypatch, scripted_model):
         async with Client(build_page_analyst_server(tmp_path)) as mcp_client:
             tool_listing = await mcp_client.list_tools()
             openai_tools = agents.convert_mcp_tools_to_openai_format(tool_listing.tools)
-            return await agents.run_agent_loop(mcp_client, openai_tools, agents.PAGE_ANALYST_PROMPT,
+            return await agents.run_agent_loop(mcp_client, openai_tools, "page_analyst", agents.PAGE_ANALYST_PROMPT,
                                                "Analyse page 1.", "propose_redaction", 1)
     return asyncio.run(run_in_process())
 
