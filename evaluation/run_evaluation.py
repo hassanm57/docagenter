@@ -10,6 +10,10 @@ cannot be checked this way; they are counted separately as untested.
 
 Run from the project folder, as a module so that the blackout package can be imported:
     uv run python -m evaluation.run_evaluation --split smoke --run-name rules_only
+
+With --use-agent, every document is one Langfuse trace, grouped in a session named after the
+run. Generated documents hold only fake data, so traces record everything by default
+(--trace-mode synthetic); real documents must never be run with that setting.
 """
 
 import argparse
@@ -101,7 +105,8 @@ def run_evaluation(split_name, run_name, policy_name, use_agent):
         start_time = time.time()
         # Both versions are scored by the same code below, so their numbers compare fairly.
         if use_agent:
-            job_result = run_agent_pipeline(input_path, output_path, policy_name)
+            job_result = run_agent_pipeline(input_path, output_path, policy_name,
+                                            session_id="evaluation-" + split_name + "-" + run_name)
         else:
             job_result = sanitize_document(input_path, output_path, policy_name)
         total_seconds = total_seconds + (time.time() - start_time)
@@ -185,7 +190,11 @@ if __name__ == "__main__":
     argument_parser.add_argument("--run-name", required=True, help="folder name under data/runs")
     argument_parser.add_argument("--policy", default="external_auditor")
     argument_parser.add_argument("--use-agent", action="store_true", help="run the LangGraph graph with the Page Analyst")
+    argument_parser.add_argument("--trace-mode", default="synthetic", choices=["real", "synthetic"],
+                                 help="synthetic records prompts and answers; use real to test the mask")
     arguments = argument_parser.parse_args()
+    # Set before the first trace is started, because the tracing client reads it once.
+    os.environ["TRACE_MODE"] = arguments.trace_mode
 
     finished_report = run_evaluation(arguments.split, arguments.run_name, arguments.policy, arguments.use_agent)
     print("")
