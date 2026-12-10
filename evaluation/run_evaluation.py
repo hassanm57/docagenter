@@ -89,6 +89,9 @@ def run_evaluation(split_name, run_name, policy_name, use_agent):
     page_count = 0
     agent_turn_count = 0
     unfinished_agent_page_count = 0
+    attack_round_count = 0
+    documents_attacker_found_something = 0
+    documents_attacker_ended_clean = 0
 
     for document_index in range(len(ground_truth_records)):
         ground_truth_record = ground_truth_records[document_index]
@@ -109,6 +112,14 @@ def run_evaluation(split_name, run_name, policy_name, use_agent):
                       + json.dumps(page_result["steps"]))
             if not page_result["finished"]:
                 unfinished_agent_page_count = unfinished_agent_page_count + 1
+        attack_history = job_result.get("attack_history", [])
+        attack_round_count = attack_round_count + len(attack_history)
+        if len(attack_history) > 0:
+            if attack_history[0]["reports"] > 0:
+                documents_attacker_found_something = documents_attacker_found_something + 1
+            # The last attack reading nothing means the loop fixed everything the Attacker saw.
+            if attack_history[-1]["reports"] == 0:
+                documents_attacker_ended_clean = documents_attacker_ended_clean + 1
         page_count = page_count + len(ground_truth_record["pages"])
 
         status_counts[job_result["status"]] = status_counts[job_result["status"]] + 1
@@ -159,6 +170,9 @@ def run_evaluation(split_name, run_name, policy_name, use_agent):
     report["agent_turns"] = agent_turn_count
     # Pages where the agent ran out of turns; its findings so far still count.
     report["unfinished_agent_pages"] = unfinished_agent_page_count
+    report["attack_rounds"] = attack_round_count
+    report["documents_attacker_found_something"] = documents_attacker_found_something
+    report["documents_attacker_ended_clean"] = documents_attacker_ended_clean
 
     with open(os.path.join(run_folder, "report.json"), "w", encoding="utf-8") as report_file:
         json.dump(report, report_file, indent=2)
@@ -185,3 +199,8 @@ if __name__ == "__main__":
     if finished_report["use_agent"]:
         print("Agent turns: " + str(finished_report["agent_turns"]) + ", pages where the agent ran out of turns: "
               + str(finished_report["unfinished_agent_pages"]))
+        print("Attack rounds: " + str(finished_report["attack_rounds"])
+              + ", documents where the first attack read something: "
+              + str(finished_report["documents_attacker_found_something"])
+              + ", documents where the last attack read nothing: "
+              + str(finished_report["documents_attacker_ended_clean"]))
