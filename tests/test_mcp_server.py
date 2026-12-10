@@ -4,7 +4,7 @@ import os
 
 from mcp import Client
 
-from blackout.mcp_server import JOB_INPUT_FILE_NAME, build_page_analyst_server
+from blackout.mcp_server import JOB_INPUT_FILE_NAME, build_attacker_server, build_page_analyst_server
 
 
 def make_word(text, left, top):
@@ -78,6 +78,52 @@ def test_text_not_on_the_line_is_rejected_with_the_line_shown(tmp_path):
     assert result.structured_content["accepted"] is False
     # Showing the real line lets the agent correct itself on the next try.
     assert "Account holder: [redacted person_name]" in result.structured_content["message"]
+
+
+def make_output_pdf(pdf_path):
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    pdf_canvas = canvas.Canvas(pdf_path, pagesize=A4)
+    pdf_canvas.setFont("Helvetica", 14)
+    pdf_canvas.drawString(72, A4[1] - 100, "Salary credit Indus Valley Logistics")
+    pdf_canvas.drawString(72, A4[1] - 140, "Closing balance 84,500.00")
+    pdf_canvas.showPage()
+    pdf_canvas.save()
+
+
+def call_attacker_tool(pdf_path, tool_name, arguments):
+    async def call_in_process():
+        async with Client(build_attacker_server(pdf_path)) as mcp_client:
+            return await mcp_client.call_tool(tool_name, arguments)
+    return asyncio.run(call_in_process())
+
+
+def test_attacker_reads_the_output_with_its_own_ocr(tmp_path):
+    pdf_path = os.path.join(tmp_path, "output.pdf")
+    make_output_pdf(pdf_path)
+
+    result = call_attacker_tool(pdf_path, "read_output_page_text", {"page_number": 1})
+
+    page_text = result.content[0].text
+    assert page_text.startswith("L1: ")
+    assert "Indus Valley Logistics" in page_text
+    assert "L2: Closing balance 84,500.00" in page_text
+
+
+def test_attacker_report_is_accepted_only_when_the_text_is_on_the_line(tmp_path):
+    pdf_path = os.path.join(tmp_path, "output.pdf")
+    make_output_pdf(pdf_path)
+
+    accepted = call_attacker_tool(pdf_path, "report_leak", {"page_number": 1, "line_number": 1,
+                                                            "exact_text": "Indus Valley Logistics",
+                                                            "category": "employer_name", "reason": "pays the salary"})
+    rejected = call_attacker_tool(pdf_path, "report_leak", {"page_number": 1, "line_number": 2,
+                                                            "exact_text": "Indus Valley Logistics",
+                                                            "category": "employer_name", "reason": "wrong line"})
+
+    assert accepted.structured_content["accepted"] is True
+    assert accepted.structured_content["finding"]["detector"] == "attacker"
+    assert rejected.structured_content["accepted"] is False
 
 
 def test_unknown_category_is_rejected(tmp_path):
